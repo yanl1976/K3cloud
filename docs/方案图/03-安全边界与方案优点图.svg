@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Microsoft YaHei, PingFang SC, SimHei, sans-serif">
+  <defs>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#C0392B"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1F4E79"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2E7D32"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="680" fill="#F7FAFE"/>
+  <text x="600" y="48" text-anchor="middle" font-size="26" font-weight="700" fill="#143352">安全边界收敛与方案优点</text>
+  <text x="600" y="76" text-anchor="middle" font-size="14" fill="#5A6B7C">从「ERP 直面公网」转为「前置机隔离公网」，风险面与改造成本同时下降</text>
+
+  <!-- 左：改造前 -->
+  <rect x="40" y="110" width="510" height="420" rx="12" fill="#FFF7F6" stroke="#E6B0AA" stroke-width="1.5"/>
+  <rect x="40" y="110" width="510" height="44" rx="12" fill="#C0392B"/>
+  <rect x="40" y="142" width="510" height="12" fill="#C0392B"/>
+  <text x="295" y="139" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">改造前 · 星空 Web 入口直接暴露公网</text>
+
+  <rect x="72" y="190" width="140" height="74" rx="8" fill="#FFFFFF" stroke="#D5A6A0"/>
+  <text x="142" y="220" text-anchor="middle" font-size="14" font-weight="700" fill="#7B241C">云之家 / 手机</text>
+  <text x="142" y="244" text-anchor="middle" font-size="12" fill="#7B241C">远程审批入口</text>
+
+  <rect x="376" y="190" width="140" height="74" rx="8" fill="#FFFFFF" stroke="#D5A6A0"/>
+  <text x="446" y="220" text-anchor="middle" font-size="14" font-weight="700" fill="#7B241C">星空 ERP</text>
+  <text x="446" y="244" text-anchor="middle" font-size="12" fill="#7B241C">Web 与业务全入口</text>
+
+  <line x1="212" y1="227" x2="372" y2="227" stroke="#C0392B" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arrRed)"/>
+  <text x="292" y="212" text-anchor="middle" font-size="12" font-weight="700" fill="#C0392B">公网端口直连</text>
+  <text x="292" y="252" text-anchor="middle" font-size="11" fill="#C0392B">入口面大</text>
+
+  <rect x="72" y="296" width="444" height="206" rx="10" fill="#FFFFFF" stroke="#E6B0AA"/>
+  <text x="94" y="326" font-size="15" font-weight="700" fill="#7B241C">主要隐患</text>
+  <text x="94" y="360" font-size="13" fill="#5A6B7C">• 星空 Web 服务与登录入口直接暴露在互联网</text>
+  <text x="94" y="392" font-size="13" fill="#5A6B7C">• 攻击面覆盖 ERP 全站功能与接口，防护压力大</text>
+  <text x="94" y="424" font-size="13" fill="#5A6B7C">• 需长期开放内网映射端口，安全事件风险高</text>
+  <text x="94" y="456" font-size="13" fill="#5A6B7C">• 公网抖动直接影响 ERP 入口可用性</text>
+  <text x="94" y="486" font-size="12" fill="#A04036">结论：安全边界被拉到 ERP 核心系统本身</text>
+
+  <!-- 中间转换 -->
+  <circle cx="600" cy="320" r="28" fill="#1F4E79"/>
+  <text x="600" y="328" text-anchor="middle" font-size="24" font-weight="700" fill="#FFFFFF">→</text>
+  <text x="600" y="374" text-anchor="middle" font-size="13" font-weight="700" fill="#1F4E79">前置隔离</text>
+
+  <!-- 右：改造后 -->
+  <rect x="650" y="110" width="510" height="420" rx="12" fill="#F4FAF5" stroke="#8CC79A" stroke-width="1.5"/>
+  <rect x="650" y="110" width="510" height="44" rx="12" fill="#2E7D32"/>
+  <rect x="650" y="142" width="510" height="12" fill="#2E7D32"/>
+  <text x="905" y="139" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">改造后 · 前置机承接公网，星空退守内网</text>
+
+  <rect x="676" y="190" width="128" height="74" rx="8" fill="#FFFFFF" stroke="#8CC79A"/>
+  <text x="740" y="220" text-anchor="middle" font-size="14" font-weight="700" fill="#246B2E">云之家 / 手机</text>
+  <text x="740" y="244" text-anchor="middle" font-size="12" fill="#246B2E">体验不变</text>
+
+  <rect x="866" y="190" width="128" height="74" rx="8" fill="#EAF6EC" stroke="#2E7D32" stroke-width="2"/>
+  <text x="930" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="#143352">审批前置机</text>
+  <text x="930" y="242" text-anchor="middle" font-size="12" fill="#246B2E">极简审批页面</text>
+
+  <rect x="1056" y="190" width="80" height="74" rx="8" fill="#FFFFFF" stroke="#8CC79A"/>
+  <text x="1096" y="220" text-anchor="middle" font-size="13" font-weight="700" fill="#246B2E">星空</text>
+  <text x="1096" y="244" text-anchor="middle" font-size="11" fill="#246B2E">纯内网</text>
+
+  <line x1="804" y1="227" x2="862" y2="227" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arrBlue)"/>
+  <line x1="994" y1="227" x2="1052" y2="227" stroke="#2E7D32" stroke-width="2.5" marker-end="url(#arrGreen)"/>
+  <text x="933" y="285" text-anchor="middle" font-size="11" fill="#5A6B7C">公网只到前置机　｜　内网受控通道再回交结论</text>
+
+  <rect x="676" y="306" width="460" height="196" rx="10" fill="#FFFFFF" stroke="#8CC79A"/>
+  <text x="698" y="336" font-size="15" font-weight="700" fill="#246B2E">方案优点</text>
+  <text x="698" y="368" font-size="13" fill="#34495E">① 公网攻击面收敛至单一前置机，星空零端口映射</text>
+  <text x="698" y="398" font-size="13" fill="#34495E">② 星空零二开，原有审批流程、权限与业务规则不变</text>
+  <text x="698" y="428" font-size="13" fill="#34495E">③ 最小数据暴露，仅呈现当前审批所需信息</text>
+  <text x="698" y="458" font-size="13" fill="#34495E">④ 一次性安全入口与幂等控制，防伪造与重复提交</text>
+  <text x="698" y="488" font-size="13" fill="#34495E">⑤ 复用既有消息通道，审批人操作习惯无需改变</text>
+
+  <!-- 底部 -->
+  <rect x="40" y="558" width="1120" height="96" rx="10" fill="#143352"/>
+  <text x="600" y="592" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">安全边界重塑：把「保护整个 ERP」变成「保护一台极简前置机」</text>
+  <text x="600" y="624" text-anchor="middle" font-size="13" fill="#CFE0F2">即使前置机暴露于公网，可触达范围也仅限于审批相关的最小数据与动作，ERP 核心始终位于内网</text>
+</svg>

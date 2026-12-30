@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "confirmed": true,
+  "capturedAt": "2026-12-29",
+  "note": "2026-12-29 在 192.168.20.31 用无头浏览器以严浪身份真实审批 CGSQ202612290009 抓包确认的星空原生 xmobile 协议",
+  "handlerPath": "/xmobile/XMobileHandler.ashx",
+  "login": {
+    "formId": "MOB_XWFBillDetail",
+    "entryRole": "oo",
+    "custparamTemplate": "fromDistribute@true;AssignId@{assignId};"
+  },
+  "detail": {
+    "formId": "MOB_XWFBillDetail",
+    "serviceName": "service1400"
+  },
+  "approval": {
+    "formId": "MOB_XWFApproval",
+    "submitButton": "Submit",
+    "commentKey": "FCOMMENT",
+    "commentRow": -1,
+    "submitRow": -1,
+    "rejectHandlerKey": "FHANDLERENTITY",
+    "rejectHandlerRow": 0,
+    "rejectHandlerSelRows": "0",
+    "successMarker": "wf_submitsuccess.png"
+  },
+  "actions": {
+    "Consent": "Consent",
+    "Reject": "Reject"
+  }
+}

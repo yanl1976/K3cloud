@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Microsoft YaHei, PingFang SC, SimHei, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1F4E79"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2E7D32"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="680" fill="#F7FAFE"/>
+  <text x="600" y="48" text-anchor="middle" font-size="26" font-weight="700" fill="#143352">审批数据流转与映射机制</text>
+  <text x="600" y="76" text-anchor="middle" font-size="14" fill="#5A6B7C">前置机负责「待办—单据映射」与「结论传递」，不替代星空做流程决策</text>
+
+  <!-- 参与方条 -->
+  <rect x="40" y="104" width="1120" height="38" rx="8" fill="#E3EDF8"/>
+  <text x="180" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">金蝶云星空（内网）</text>
+  <text x="460" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">审批前置机（中转）</text>
+  <text x="770" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">云之家（云端 / 移动端）</text>
+  <text x="1050" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#246B2E">星空引擎</text>
+
+  <!-- 5 张步骤卡 -->
+  <!-- 1 -->
+  <rect x="40" y="180" width="204" height="240" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <circle cx="72" cy="212" r="17" fill="#1F4E79"/>
+  <text x="72" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="142" y="218" font-size="16" font-weight="700" fill="#143352">产生待办</text>
+  <line x1="58" y1="238" x2="226" y2="238" stroke="#E1EAF4"/>
+  <text x="62" y="268" font-size="13" fill="#34495E">业务单据进入审批</text>
+  <text x="62" y="294" font-size="13" fill="#34495E">星空按既定流程生成</text>
+  <text x="62" y="320" font-size="13" fill="#34495E">当前节点的审批任务</text>
+  <text x="62" y="362" font-size="12" fill="#7B8B9B">流程规则、权限与</text>
+  <text x="62" y="384" font-size="12" fill="#7B8B9B">审批人完全由星空决定</text>
+  <!-- 2 -->
+  <rect x="270" y="180" width="204" height="240" rx="10" fill="#FFFFFF" stroke="#1F4E79" stroke-width="2"/>
+  <circle cx="302" cy="212" r="17" fill="#1F4E79"/>
+  <text x="302" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="372" y="218" font-size="16" font-weight="700" fill="#143352">同步与映射</text>
+  <line x1="288" y1="238" x2="456" y2="238" stroke="#E1EAF4"/>
+  <text x="292" y="268" font-size="13" fill="#34495E">经内网只读获取在审</text>
+  <text x="292" y="294" font-size="13" fill="#34495E">任务及必要业务信息</text>
+  <text x="292" y="320" font-size="13" fill="#34495E">建立本地映射快照</text>
+  <text x="292" y="362" font-size="12" fill="#7B8B9B">审批页渲染不实时</text>
+  <text x="292" y="384" font-size="12" fill="#7B8B9B">访问星空，降低耦合</text>
+  <!-- 3 -->
+  <rect x="500" y="180" width="204" height="240" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <circle cx="532" cy="212" r="17" fill="#1F4E79"/>
+  <text x="532" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="602" y="218" font-size="16" font-weight="700" fill="#143352">消息触达</text>
+  <line x1="518" y1="238" x2="686" y2="238" stroke="#E1EAF4"/>
+  <text x="522" y="268" font-size="13" fill="#34495E">沿用既有消息通道</text>
+  <text x="522" y="294" font-size="13" fill="#34495E">向审批人推送待办</text>
+  <text x="522" y="320" font-size="13" fill="#34495E">卡片指向前置机入口</text>
+  <text x="522" y="362" font-size="12" fill="#7B8B9B">入口一次性有效，</text>
+  <text x="522" y="384" font-size="12" fill="#7B8B9B">不暴露星空地址</text>
+  <!-- 4 -->
+  <rect x="730" y="180" width="204" height="240" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <circle cx="762" cy="212" r="17" fill="#1F4E79"/>
+  <text x="762" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">4</text>
+  <text x="832" y="218" font-size="16" font-weight="700" fill="#143352">审批交互</text>
+  <line x1="748" y1="238" x2="916" y2="238" stroke="#E1EAF4"/>
+  <text x="752" y="268" font-size="13" fill="#34495E">云之家发起访问</text>
+  <text x="752" y="294" font-size="13" fill="#34495E">前置机提供审批页面</text>
+  <text x="752" y="320" font-size="13" fill="#34495E">提交结论与审批意见</text>
+  <text x="752" y="362" font-size="12" fill="#7B8B9B">仅展示该任务所需</text>
+  <text x="752" y="384" font-size="12" fill="#7B8B9B">信息与可执行动作</text>
+  <!-- 5 -->
+  <rect x="960" y="180" width="200" height="240" rx="10" fill="#EAF6EC" stroke="#8CC79A" stroke-width="1.5"/>
+  <circle cx="992" cy="212" r="17" fill="#2E7D32"/>
+  <text x="992" y="218" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">5</text>
+  <text x="1062" y="218" font-size="16" font-weight="700" fill="#246B2E">结论回交</text>
+  <line x1="978" y1="238" x2="1142" y2="238" stroke="#C7E5CD"/>
+  <text x="982" y="268" font-size="13" fill="#246B2E">前置机经内网受控</text>
+  <text x="982" y="294" font-size="13" fill="#246B2E">通道交回审批结论</text>
+  <text x="982" y="320" font-size="13" fill="#246B2E">星空引擎推进流程</text>
+  <text x="982" y="362" font-size="12" fill="#3B7A45">待办消除、意见入库</text>
+  <text x="982" y="384" font-size="12" fill="#3B7A45">下游业务照常流转</text>
+
+  <!-- 连接箭头 -->
+  <line x1="244" y1="300" x2="266" y2="300" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="474" y1="300" x2="496" y2="300" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="704" y1="300" x2="726" y2="300" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="934" y1="300" x2="956" y2="300" stroke="#2E7D32" stroke-width="2.5" marker-end="url(#arrG)"/>
+
+  <!-- 底部机制条 -->
+  <text x="40" y="470" font-size="16" font-weight="700" fill="#143352">贯穿全程的统一匹配键：审批任务标识</text>
+  <line x1="40" y1="486" x2="1160" y2="486" stroke="#CFDDEB"/>
+
+  <rect x="40" y="506" width="350" height="96" rx="10" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="215" y="538" text-anchor="middle" font-size="15" font-weight="700" fill="#1F4E79">入口匹配</text>
+  <text x="215" y="566" text-anchor="middle" font-size="13" fill="#34495E">消息入口定位唯一待办任务</text>
+  <text x="215" y="588" text-anchor="middle" font-size="12" fill="#7B8B9B">云之家无需感知中转数据结构</text>
+
+  <rect x="425" y="506" width="350" height="96" rx="10" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="600" y="538" text-anchor="middle" font-size="15" font-weight="700" fill="#1F4E79">身份与权限匹配</text>
+  <text x="600" y="566" text-anchor="middle" font-size="13" fill="#34495E">入口绑定审批人与可执行动作</text>
+  <text x="600" y="588" text-anchor="middle" font-size="12" fill="#7B8B9B">沿用星空原有人员与权限口径</text>
+
+  <rect x="810" y="506" width="350" height="96" rx="10" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="985" y="538" text-anchor="middle" font-size="15" font-weight="700" fill="#1F4E79">结论匹配与幂等</text>
+  <text x="985" y="566" text-anchor="middle" font-size="13" fill="#34495E">结论按原任务回交，防止重复提交</text>
+  <text x="985" y="588" text-anchor="middle" font-size="12" fill="#7B8B9B">全流程留痕，异常可追溯</text>
+
+  <rect x="40" y="626" width="1120" height="38" rx="8" fill="#143352"/>
+  <text x="600" y="651" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">单据类型与字段差异只影响页面展示内容，不改变匹配、鉴权与回传机制</text>
+</svg>

@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" font-family="Microsoft YaHei, PingFang SC, SimHei, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#040916"/>
+      <stop offset="50%" stop-color="#0A1B3A"/>
+      <stop offset="100%" stop-color="#050B1C"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRed" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#FF3B4E" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FF3B4E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hotText" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFD166"/>
+      <stop offset="50%" stop-color="#FF6B4A"/>
+      <stop offset="100%" stop-color="#FF3B4E"/>
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0F3A6B" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#071B38" stop-opacity="0.9"/>
+    </linearGradient>
+    <pattern id="grid" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#00E5FF" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- 背景与光效 -->
+  <rect width="1920" height="1080" fill="url(#bg)"/>
+  <rect width="1920" height="1080" fill="url(#grid)"/>
+  <circle cx="1540" cy="240" r="520" fill="url(#glowCyan)"/>
+  <circle cx="1320" cy="620" r="560" fill="url(#glowRed)"/>
+  <circle cx="360" cy="900" r="380" fill="url(#glowCyan)" opacity="0.45"/>
+
+  <!-- 顶部警戒条与标签 -->
+  <rect x="0" y="0" width="1920" height="10" fill="#FF3B4E"/>
+  <rect x="90" y="58" width="300" height="50" rx="25" fill="#FF3B4E" fill-opacity="0.14" stroke="#FF3B4E" stroke-width="2"/>
+  <circle cx="124" cy="83" r="7" fill="#FF3B4E"/>
+  <text x="146" y="91" font-size="21" font-weight="700" fill="#FF8A96" letter-spacing="2">AI × ERP 风险警示</text>
+  <text x="1830" y="91" text-anchor="end" font-size="20" font-weight="700" fill="#7FC8E8" letter-spacing="1">2026</text>
+
+  <!-- 左侧主标题 -->
+  <text x="90" y="206" font-size="36" font-weight="700" fill="#9FD8F5" letter-spacing="4">当 AI 全面提速</text>
+  <text x="90" y="372" font-size="156" font-weight="900" fill="#FFFFFF" letter-spacing="-2">AI 狂飙</text>
+  <text x="90" y="512" font-size="108" font-weight="900" fill="url(#hotText)" letter-spacing="-2">ERP 别再裸奔</text>
+  <rect x="90" y="552" width="240" height="7" rx="3" fill="#FF3B4E"/>
+  <rect x="340" y="552" width="90" height="7" rx="3" fill="#00E5FF"/>
+  <text x="90" y="620" font-size="30" fill="#CFE6F7">一次入口暴露，牵动整个企业核心数据</text>
+
+  <!-- 右侧冲击视觉：脉冲环 + AI 神经网络 -->
+  <circle cx="1420" cy="530" r="350" fill="none" stroke="#00E5FF" stroke-opacity="0.16" stroke-width="2"/>
+  <circle cx="1420" cy="530" r="290" fill="none" stroke="#00E5FF" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="10,12"/>
+  <circle cx="1420" cy="530" r="232" fill="none" stroke="#FF3B4E" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="4,10"/>
+
+  <g stroke="#00E5FF" stroke-opacity="0.5" stroke-width="2" fill="none">
+    <path d="M 1030 350 L 1150 280 L 1280 320 L 1420 245 L 1560 305 L 1700 250 L 1830 355"/>
+    <path d="M 1010 720 L 1150 790 L 1280 740 L 1420 815 L 1570 750 L 1710 805 L 1830 710"/>
+    <path d="M 1150 280 L 1150 790 M 1280 320 L 1280 740 M 1560 305 L 1570 750 M 1700 250 L 1710 805"/>
+  </g>
+  <g fill="#00E5FF">
+    <circle cx="1030" cy="350" r="6"/><circle cx="1150" cy="280" r="7"/><circle cx="1280" cy="320" r="6"/>
+    <circle cx="1420" cy="245" r="8"/><circle cx="1560" cy="305" r="6"/><circle cx="1700" cy="250" r="7"/><circle cx="1830" cy="355" r="6"/>
+    <circle cx="1010" cy="720" r="6"/><circle cx="1150" cy="790" r="7"/><circle cx="1280" cy="740" r="6"/>
+    <circle cx="1420" cy="815" r="8"/><circle cx="1570" cy="750" r="6"/><circle cx="1710" cy="805" r="7"/><circle cx="1830" cy="710" r="6"/>
+  </g>
+
+  <!-- 主盾牌 -->
+  <path d="M 1420 280 L 1610 355 L 1610 565 C 1610 695 1525 775 1420 822 C 1315 775 1230 695 1230 565 L 1230 355 Z"
+        fill="url(#shieldFill)" stroke="#00E5FF" stroke-width="4"/>
+  <path d="M 1420 306 L 1584 374 L 1584 560 C 1584 675 1508 748 1420 792 C 1332 748 1256 675 1256 560 L 1256 374 Z"
+        fill="none" stroke="#00E5FF" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="6,8"/>
+
+  <!-- 盾牌内 ERP 数据块 -->
+  <g fill="#123C6E" stroke="#7FC8E8" stroke-width="2">
+    <rect x="1310" y="425" width="220" height="22" rx="4"/>
+    <rect x="1310" y="462" width="220" height="22" rx="4"/>
+    <rect x="1310" y="499" width="165" height="22" rx="4"/>
+    <rect x="1310" y="536" width="195" height="22" rx="4"/>
+  </g>
+  <g fill="#00E5FF">
+    <circle cx="1326" cy="436" r="4"/><circle cx="1326" cy="473" r="4"/><circle cx="1326" cy="510" r="4"/><circle cx="1326" cy="547" r="4"/>
+  </g>
+
+  <!-- 红色警示裂纹 -->
+  <path d="M 1420 305 L 1440 400 L 1400 472 L 1464 550 L 1425 620 L 1488 702 L 1420 792"
+        fill="none" stroke="#FF3B4E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 1464 550 L 1542 515 M 1400 472 L 1328 505 M 1425 620 L 1345 660"
+        fill="none" stroke="#FF3B4E" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 1420 305 L 1440 400 L 1400 472 L 1464 550 L 1425 620 L 1488 702 L 1420 792"
+        fill="none" stroke="#FFD166" stroke-width="2" stroke-opacity="0.9" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 警报三角 -->
+  <circle cx="1420" cy="575" r="60" fill="#FF3B4E" fill-opacity="0.16" stroke="#FF3B4E" stroke-width="3"/>
+  <path d="M 1420 538 L 1454 600 L 1386 600 Z" fill="none" stroke="#FFD166" stroke-width="5" stroke-linejoin="round"/>
+  <line x1="1420" y1="558" x2="1420" y2="582" stroke="#FFD166" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="1420" cy="592" r="3.5" fill="#FFD166"/>
+
+  <!-- 悬浮标签 -->
+  <rect x="980" y="340" width="200" height="54" rx="10" fill="#0A2244" stroke="#00E5FF" stroke-width="2"/>
+  <text x="1080" y="375" text-anchor="middle" font-size="23" font-weight="700" fill="#00E5FF">AI 智能提速</text>
+  <rect x="1660" y="340" width="200" height="54" rx="10" fill="#2A0E1C" stroke="#FF3B4E" stroke-width="2"/>
+  <text x="1760" y="375" text-anchor="middle" font-size="23" font-weight="700" fill="#FF8A96">风险同步放大</text>
+  <rect x="980" y="710" width="200" height="54" rx="10" fill="#0A2244" stroke="#7FC8E8" stroke-width="2"/>
+  <text x="1080" y="745" text-anchor="middle" font-size="23" font-weight="700" fill="#CFE6F7">核心数据资产</text>
+  <rect x="1660" y="710" width="200" height="54" rx="10" fill="#2A0E1C" stroke="#FF3B4E" stroke-width="2"/>
+  <text x="1760" y="745" text-anchor="middle" font-size="23" font-weight="700" fill="#FF8A96">暴露面即风险</text>
+
+  <!-- 底部横条：三大主张 + 话题 -->
+  <rect x="0" y="894" width="1920" height="186" fill="#040C1E" fill-opacity="0.85"/>
+  <line x1="0" y1="894" x2="1920" y2="894" stroke="#00E5FF" stroke-opacity="0.4" stroke-width="2"/>
+
+  <circle cx="118" cy="954" r="7" fill="#FF3B4E"/>
+  <text x="140" y="964" font-size="30" font-weight="800" fill="#FFFFFF">边界前移</text>
+  <text x="140" y="1002" font-size="20" fill="#9FD8F5">核心系统退守内网，不直面公网</text>
+
+  <circle cx="720" cy="954" r="7" fill="#FFC53D"/>
+  <text x="742" y="964" font-size="30" font-weight="800" fill="#FFFFFF">最小暴露</text>
+  <text x="742" y="1002" font-size="20" fill="#9FD8F5">只传递必要信息，风险收敛可控</text>
+
+  <circle cx="1320" cy="954" r="7" fill="#00E5FF"/>
+  <text x="1342" y="964" font-size="30" font-weight="800" fill="#FFFFFF">智能护航</text>
+  <text x="1342" y="1002" font-size="20" fill="#9FD8F5">让 AI 成为防线，而不是风险放大器</text>
+
+  <rect x="0" y="1038" width="1920" height="42" fill="#FF3B4E" fill-opacity="0.14"/>
+  <text x="960" y="1066" text-anchor="middle" font-size="21" font-weight="700" fill="#FF9AA4" letter-spacing="1">#AI  #ERP安全  #企业风险防控  #数字化转型　｜　值得每一位管理者与 IT 负责人警惕</text>
+</svg>

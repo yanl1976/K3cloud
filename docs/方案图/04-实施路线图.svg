@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" font-family="Microsoft YaHei, PingFang SC, SimHei, sans-serif">
+  <defs>
+    <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2E7D32"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="700" fill="#F7FAFE"/>
+  <text x="600" y="48" text-anchor="middle" font-size="26" font-weight="700" fill="#143352">分阶段实施路线图</text>
+  <text x="600" y="76" text-anchor="middle" font-size="14" fill="#5A6B7C">由内到外、先只读后回写、先旁路后切换，每阶段可独立验证与回退</text>
+
+  <!-- 时间轴 -->
+  <line x1="90" y1="170" x2="1110" y2="170" stroke="#1F4E79" stroke-width="4" marker-end="url(#arrG)"/>
+  <circle cx="180" cy="170" r="12" fill="#1F4E79"/>
+  <circle cx="480" cy="170" r="12" fill="#1F4E79"/>
+  <circle cx="780" cy="170" r="12" fill="#1F4E79"/>
+  <circle cx="1080" cy="170" r="12" fill="#2E7D32"/>
+
+  <!-- 阶段一 -->
+  <rect x="40" y="204" width="260" height="356" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <rect x="40" y="204" width="260" height="50" rx="10" fill="#E3EDF8"/>
+  <rect x="40" y="242" width="260" height="12" fill="#E3EDF8"/>
+  <text x="170" y="236" text-anchor="middle" font-size="16" font-weight="700" fill="#1F4E79">阶段一 · 只读打通</text>
+  <text x="170" y="290" text-anchor="middle" font-size="14" font-weight="700" fill="#143352">建立映射与数据校验</text>
+  <line x1="62" y1="308" x2="278" y2="308" stroke="#E1EAF4"/>
+  <text x="62" y="338" font-size="13" font-weight="700" fill="#1F4E79">关键工作</text>
+  <text x="62" y="366" font-size="12" fill="#34495E">· 内网只读同步在审任务</text>
+  <text x="62" y="392" font-size="12" fill="#34495E">· 建立待办与单据映射</text>
+  <text x="62" y="418" font-size="12" fill="#34495E">· 核对数据完整性与一致性</text>
+  <line x1="62" y1="444" x2="278" y2="444" stroke="#E1EAF4"/>
+  <text x="62" y="474" font-size="13" font-weight="700" fill="#246B2E">验收标志</text>
+  <text x="62" y="502" font-size="12" fill="#34495E">待办清单与星空一致，</text>
+  <text x="62" y="526" font-size="12" fill="#34495E">映射关系准确可追溯</text>
+
+  <!-- 阶段二 -->
+  <rect x="340" y="204" width="260" height="356" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <rect x="340" y="204" width="260" height="50" rx="10" fill="#E3EDF8"/>
+  <rect x="340" y="242" width="260" height="12" fill="#E3EDF8"/>
+  <text x="470" y="236" text-anchor="middle" font-size="16" font-weight="700" fill="#1F4E79">阶段二 · 审批闭环</text>
+  <text x="470" y="290" text-anchor="middle" font-size="14" font-weight="700" fill="#143352">审批页面与结论回传</text>
+  <line x1="362" y1="308" x2="578" y2="308" stroke="#E1EAF4"/>
+  <text x="362" y="338" font-size="13" font-weight="700" fill="#1F4E79">关键工作</text>
+  <text x="362" y="366" font-size="12" fill="#34495E">· 搭建轻量审批页面</text>
+  <text x="362" y="392" font-size="12" fill="#34495E">· 打通通过 / 驳回与意见</text>
+  <text x="362" y="418" font-size="12" fill="#34495E">· 结论经内网交回星空引擎</text>
+  <line x1="362" y1="444" x2="578" y2="444" stroke="#E1EAF4"/>
+  <text x="362" y="474" font-size="13" font-weight="700" fill="#246B2E">验收标志</text>
+  <text x="362" y="502" font-size="12" fill="#34495E">审批后待办消除、意见入库，</text>
+  <text x="362" y="526" font-size="12" fill="#34495E">重复提交被拦截</text>
+
+  <!-- 阶段三 -->
+  <rect x="640" y="204" width="260" height="356" rx="10" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <rect x="640" y="204" width="260" height="50" rx="10" fill="#E3EDF8"/>
+  <rect x="640" y="242" width="260" height="12" fill="#E3EDF8"/>
+  <text x="770" y="236" text-anchor="middle" font-size="16" font-weight="700" fill="#1F4E79">阶段三 · 入口切换</text>
+  <text x="770" y="290" text-anchor="middle" font-size="14" font-weight="700" fill="#143352">云之家消息指向前置机</text>
+  <line x1="662" y1="308" x2="878" y2="308" stroke="#E1EAF4"/>
+  <text x="662" y="338" font-size="13" font-weight="700" fill="#1F4E79">关键工作</text>
+  <text x="662" y="366" font-size="12" fill="#34495E">· 消息入口改指前置机</text>
+  <text x="662" y="392" font-size="12" fill="#34495E">· 完成云之家侧访问校验</text>
+  <text x="662" y="418" font-size="12" fill="#34495E">· 真机点击全链路验证</text>
+  <line x1="662" y1="444" x2="878" y2="444" stroke="#E1EAF4"/>
+  <text x="662" y="474" font-size="13" font-weight="700" fill="#246B2E">验收标志</text>
+  <text x="662" y="502" font-size="12" fill="#34495E">消息卡片直达前置机，</text>
+  <text x="662" y="526" font-size="12" fill="#34495E">移动端可正常完成审批</text>
+
+  <!-- 阶段四 -->
+  <rect x="940" y="204" width="220" height="356" rx="10" fill="#F2FAF3" stroke="#8CC79A" stroke-width="2"/>
+  <rect x="940" y="204" width="220" height="50" rx="10" fill="#2E7D32"/>
+  <rect x="940" y="242" width="220" height="12" fill="#2E7D32"/>
+  <text x="1050" y="236" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">阶段四 · 收敛上线</text>
+  <text x="1050" y="290" text-anchor="middle" font-size="14" font-weight="700" fill="#246B2E">撤销映射并正式运行</text>
+  <line x1="962" y1="308" x2="1138" y2="308" stroke="#C7E5CD"/>
+  <text x="962" y="338" font-size="13" font-weight="700" fill="#246B2E">关键工作</text>
+  <text x="962" y="366" font-size="12" fill="#34495E">· 撤销星空公网映射</text>
+  <text x="962" y="392" font-size="12" fill="#34495E">· 前置机正式承载审批</text>
+  <text x="962" y="418" font-size="12" fill="#34495E">· 按需扩展动作与单据</text>
+  <line x1="962" y1="444" x2="1138" y2="444" stroke="#C7E5CD"/>
+  <text x="962" y="474" font-size="13" font-weight="700" fill="#246B2E">验收标志</text>
+  <text x="962" y="502" font-size="12" fill="#34495E">星空完全退守内网，</text>
+  <text x="962" y="526" font-size="12" fill="#34495E">业务审批连续稳定</text>
+
+  <!-- 阶段间箭头 -->
+  <line x1="300" y1="170" x2="466" y2="170" stroke="#2E7D32" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrG)"/>
+  <line x1="600" y1="170" x2="766" y2="170" stroke="#2E7D32" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrG)"/>
+  <line x1="900" y1="170" x2="1066" y2="170" stroke="#2E7D32" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrG)"/>
+
+  <!-- 底部保障 -->
+  <rect x="40" y="590" width="1120" height="84" rx="10" fill="#143352"/>
+  <text x="600" y="622" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">实施保障：双轨并行验证 · 不改动星空程序 · 每阶段具备独立回退能力</text>
+  <text x="600" y="652" text-anchor="middle" font-size="13" fill="#CFE0F2">先在旁路验证数据与审批闭环，确认稳定后再切换入口、最后撤销星空公网端口映射</text>
+</svg>

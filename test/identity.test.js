@@ -1,0 +1,186 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  buildIdentityIndex,
+  collectIdentityCandidates,
+  resolveIdentity,
+  createIdentityResolver,
+  IDENTITY_MAP_SQL,
+  IDENTITY_FALLBACK_SQL
+} from '../src/identity.js'
+
+const index = buildIdentityIndex({
+  primaryRows: [
+    { FUSERID: 100077, FOPENID: '64eea3d9e4b0dd4c71559e7c' },
+    { FUSERID: 100644, FOPENID: '64eecd3fe4b07bd2ddbf4a3e' }
+  ],
+  fallbackRows: [
+    { FUSERID: 100800, FEID: 25450299, FOPENID: '', FUSERNAMECN: '罗小琴' }
+  ]
+})
+
+const multiItem = {
+  assignId: 'assign-1',
+  approvalMode: 'or',
+  receiverIds: ['100077', '100644'],
+  eligibleReceiverIds: ['100077', '100644'],
+  receiverStates: [
+    { receiverId: '100077', name: '严浪', state: 'active', actionResult: '' },
+    { receiverId: '100644', name: '马家梅', state: 'active', actionResult: '' }
+  ]
+}
+
+test('云之家身份映射索引兼容 FOPENID 与 FEID，过滤无效值', () => {
+  assert.equal(index.get('64eea3d9e4b0dd4c71559e7c').userId, '100077')
+  assert.equal(index.get('64eecd3fe4b07bd2ddbf4a3e').userId, '100644')
+  assert.equal(index.get('25450299').userId, '100800')
+  assert.equal(index.has('push_all_users'), false)
+  assert.match(IDENTITY_MAP_SQL, /T_BAS_YUNZHIJIALOGRECEIVER/)
+  assert.match(IDENTITY_FALLBACK_SQL, /T_SEC_THIRDUSERMAP/)
+})
+
+test('collectIdentityCandidates 递归提取标识与姓名候选', () => {
+  const { ids, names } = collectIdentityCandidates({
+    code: 200,
+    errMsg: '',
+    data: { openid: '64eea3d9e4b0dd4c71559e7c', name: '严浪', dept: [{ id: 'D1' }] }
+  })
+  assert.ok(ids.includes('64eea3d9e4b0dd4c71559e7c'))
+  assert.ok(names.includes('严浪'))
+})
+
+test('resolveIdentity 按云之家 openid 自动匹配待办接收人', () => {
+  const result = resolveIdentity({
+    item: multiItem,
+    index,
+    person: { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e', name: '马家梅' } }
+  })
+  assert.equal(result.matched, true)
+  assert.equal(result.receiverId, '100644')
+  assert.equal(result.name, '马家梅')
+  assert.equal(result.eligible, true)
+  assert.equal(result.source, 'cloudId')
+})
+
+test('resolveIdentity 匹配到的不是该待办接收人时不自动绑定', () => {
+  const result = resolveIdentity({
+    item: multiItem,
+    index,
+    person: { code: 200, data: { openid: '64eea3d9e4b0dd4c71559e7c' } }
+  })
+  assert.equal(result.matched, true)
+  assert.equal(result.receiverId, '100077')
+  const outsider = resolveIdentity({
+    item: multiItem,
+    index: buildIdentityIndex({ primaryRows: [{ FUSERID: 999999, FOPENID: 'aaaaaaaaaaaaaaaaaaaaaaaa' }] }),
+    person: { code: 200, data: { openid: 'aaaaaaaaaaaaaaaaaaaaaaaa' } }
+  })
+  assert.equal(outsider.matched, false)
+  assert.equal(outsider.reason, 'NOT_RECEIVER')
+})
+
+test('resolveIdentity 映射不到时回退姓名唯一匹配，同名不猜', () => {
+  const byName = resolveIdentity({
+    item: multiItem,
+    index: new Map(),
+    person: { code: 200, data: { name: '严浪' } }
+  })
+  assert.equal(byName.matched, true)
+  assert.equal(byName.receiverId, '100077')
+  assert.equal(byName.source, 'name')
+  const dup = resolveIdentity({
+    item: {
+      ...multiItem,
+      receiverStates: [
+        { receiverId: '1', name: '张三', state: 'active' },
+        { receiverId: '2', name: '张三', state: 'active' }
+      ],
+      receiverIds: ['1', '2'],
+      eligibleReceiverIds: ['1', '2']
+    },
+    index: new Map(),
+    person: { code: 200, data: { name: '张三' } }
+  })
+  assert.equal(dup.matched, false)
+})
+
+test('resolveIdentity 命中但不在可操作状态时标记 eligible=false', () => {
+  const serialItem = {
+    ...multiItem,
+    approvalMode: 'countersign_serial',
+    eligibleReceiverIds: ['100077'],
+    receiverStates: [
+      { receiverId: '100077', name: '严浪', state: 'active', actionResult: '' },
+      { receiverId: '100644', name: '马家梅', state: 'waiting', actionResult: '' }
+    ]
+  }
+  const waiting = resolveIdentity({
+    item: serialItem,
+    index,
+    person: { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e' } }
+  })
+  assert.equal(waiting.matched, true)
+  assert.equal(waiting.eligible, false)
+  assert.equal(waiting.state, 'waiting')
+})
+
+test('resolveIdentity 对演示单同样可按真实云之家身份自动匹配，假身份回落手动选择', () => {
+  const demoItem = {
+    ...multiItem,
+    demo: true,
+    receiverIds: ['100077', '100644'],
+    eligibleReceiverIds: ['100077', '100644'],
+    receiverStates: [
+      { receiverId: '100077', name: '严浪', state: 'active', actionResult: '' },
+      { receiverId: '100644', name: '马家梅', state: 'active', actionResult: '' }
+    ]
+  }
+  const real = resolveIdentity({
+    item: demoItem,
+    index,
+    person: { code: 200, data: { openid: '64eea3d9e4b0dd4c71559e7c' } }
+  })
+  assert.equal(real.matched, true)
+  assert.equal(real.receiverId, '100077')
+  assert.equal(real.eligible, true)
+  const fake = resolveIdentity({
+    item: {
+      ...multiItem,
+      demo: true,
+      receiverIds: ['demo_u1', 'demo_u2'],
+      eligibleReceiverIds: ['demo_u1', 'demo_u2'],
+      receiverStates: [
+        { receiverId: 'demo_u1', name: '演示审批人甲', state: 'active', actionResult: '' },
+        { receiverId: 'demo_u2', name: '演示审批人乙', state: 'active', actionResult: '' }
+      ]
+    },
+    index,
+    person: { code: 200, data: { openid: '64eea3d9e4b0dd4c71559e7c' } }
+  })
+  assert.equal(fake.matched, false)
+  assert.equal(fake.reason, 'NOT_RECEIVER')
+  const empty = resolveIdentity({ item: multiItem, index, person: {} })
+  assert.equal(empty.matched, false)
+})
+
+test('createIdentityResolver 短时缓存映射并在 TTL 后刷新', async () => {
+  let queries = 0
+  let clock = 1000
+  const dbQuery = async () => {
+    queries++
+    return queries === 1
+      ? [{ FUSERID: 100077, FOPENID: '64eea3d9e4b0dd4c71559e7c' }]
+      : [{ FUSERID: 100644, FOPENID: '64eecd3fe4b07bd2ddbf4a3e' }]
+  }
+  const resolver = createIdentityResolver({ dbQuery, ttlMs: 100, now: () => clock })
+  const person = { code: 200, data: { openid: '64eea3d9e4b0dd4c71559e7c' } }
+  const first = await resolver.resolveIdentityForItem(multiItem, person)
+  assert.equal(first.receiverId, '100077')
+  const before = queries
+  await resolver.resolveIdentityForItem(multiItem, person)
+  assert.equal(queries, before)
+  clock += 200
+  const refreshed = await resolver.resolveIdentityForItem(multiItem, person)
+  assert.equal(refreshed.matched, false)
+  assert.ok(queries > before)
+})

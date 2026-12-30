@@ -1,0 +1,19 @@
+{
+  "_comment": "抓包确认后复制为 xmobile-protocol.json 并填写真实字段；confirmed=true 且 APPROVAL_WRITE_MODE=live 才允许实发",
+  "confirmed": false,
+  "handlerPath": "/xmobile/XMobileHandler.ashx",
+  "method": "POST",
+  "contentType": "application/x-www-form-urlencoded",
+  "params": {
+    "method": "ButtonClick",
+    "formId": "MOB_DistributionWFBill",
+    "buttonKey": "__FILL_AFTER_CAPTURE__",
+    "assignIdField": "__FILL_AFTER_CAPTURE__",
+    "actionResultField": "__FILL_AFTER_CAPTURE__",
+    "dispositionField": "__FILL_AFTER_CAPTURE__"
+  },
+  "actionValues": {
+    "Consent": "__FILL_AFTER_CAPTURE__",
+    "Reject": "__FILL_AFTER_CAPTURE__"
+  }
+}

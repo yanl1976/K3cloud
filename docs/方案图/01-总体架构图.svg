@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Microsoft YaHei, PingFang SC, SimHei, sans-serif">
+  <defs>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1F4E79"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2E7D32"/>
+    </marker>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7FAFE"/>
+      <stop offset="100%" stop-color="#EEF4FB"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="680" fill="url(#bg)"/>
+  <text x="600" y="48" text-anchor="middle" font-size="26" font-weight="700" fill="#143352">金蝶云星空审批安全前置方案 · 总体架构</text>
+  <text x="600" y="76" text-anchor="middle" font-size="14" fill="#5A6B7C">星空 → 前置机 → 云之家　｜　公网仅暴露前置机，星空保持内网独立部署</text>
+
+  <!-- 区域底框 -->
+  <rect x="40" y="110" width="330" height="470" rx="12" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <rect x="40" y="110" width="330" height="44" rx="12" fill="#E3EDF8"/>
+  <rect x="40" y="142" width="330" height="12" fill="#E3EDF8"/>
+  <text x="205" y="139" text-anchor="middle" font-size="16" font-weight="700" fill="#1F4E79">企业内网 · 受保护区域</text>
+
+  <rect x="425" y="110" width="350" height="470" rx="12" fill="#FFFFFF" stroke="#1F4E79" stroke-width="2"/>
+  <rect x="425" y="110" width="350" height="44" rx="12" fill="#1F4E79"/>
+  <rect x="425" y="142" width="350" height="12" fill="#1F4E79"/>
+  <text x="600" y="139" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">安全边界 · 审批前置机（唯一公网入口）</text>
+
+  <rect x="830" y="110" width="330" height="470" rx="12" fill="#FFFFFF" stroke="#B8CBE0" stroke-width="1.5"/>
+  <rect x="830" y="110" width="330" height="44" rx="12" fill="#E3EDF8"/>
+  <rect x="830" y="142" width="330" height="12" fill="#E3EDF8"/>
+  <text x="995" y="139" text-anchor="middle" font-size="16" font-weight="700" fill="#1F4E79">云端 · 云之家</text>
+
+  <!-- 边界虚线 -->
+  <line x1="397" y1="118" x2="397" y2="572" stroke="#2E7D32" stroke-width="2" stroke-dasharray="6,5"/>
+  <text x="397" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#2E7D32">内网边界</text>
+  <line x1="802" y1="118" x2="802" y2="572" stroke="#C0392B" stroke-width="2" stroke-dasharray="6,5"/>
+  <text x="802" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#C0392B">公网边界</text>
+
+  <!-- 星空卡片 -->
+  <rect x="68" y="180" width="274" height="118" rx="10" fill="#F2F7FC" stroke="#8FB2D4" stroke-width="1.5"/>
+  <text x="205" y="212" text-anchor="middle" font-size="18" font-weight="700" fill="#143352">金蝶云星空 ERP</text>
+  <line x1="95" y1="226" x2="315" y2="226" stroke="#CFDDEB"/>
+  <text x="205" y="250" text-anchor="middle" font-size="14" fill="#34495E">审批工作流引擎</text>
+  <text x="205" y="276" text-anchor="middle" font-size="14" fill="#34495E">业务单据 / 组织与权限体系</text>
+  <rect x="68" y="330" width="274" height="66" rx="8" fill="#EAF6EC" stroke="#8CC79A"/>
+  <text x="205" y="357" text-anchor="middle" font-size="14" font-weight="700" fill="#246B2E">零公网端口映射</text>
+  <text x="205" y="380" text-anchor="middle" font-size="13" fill="#246B2E">不改动星空程序，流程规则不变</text>
+  <rect x="68" y="430" width="274" height="96" rx="8" fill="#F7F9FC" stroke="#D5E0EC"/>
+  <text x="205" y="458" text-anchor="middle" font-size="13" font-weight="700" fill="#5A6B7C">内网受控通道</text>
+  <text x="205" y="484" text-anchor="middle" font-size="13" fill="#5A6B7C">待办只读同步 · 结论回交</text>
+  <text x="205" y="508" text-anchor="middle" font-size="12" fill="#7B8B9B">仅限审批所需最小范围</text>
+
+  <!-- 前置机卡片 -->
+  <rect x="450" y="180" width="300" height="360" rx="10" fill="#F7FBFF" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="600" y="212" text-anchor="middle" font-size="18" font-weight="700" fill="#143352">审批前置机（中转服务）</text>
+  <line x1="475" y1="226" x2="725" y2="226" stroke="#CFDDEB"/>
+  <rect x="470" y="246" width="260" height="54" rx="8" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="600" y="270" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">审批待办只读同步</text>
+  <text x="600" y="291" text-anchor="middle" font-size="12" fill="#5A6B7C">按授权范围获取在审任务</text>
+  <rect x="470" y="314" width="260" height="54" rx="8" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="600" y="338" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">单据—待办映射</text>
+  <text x="600" y="359" text-anchor="middle" font-size="12" fill="#5A6B7C">建立本地映射快照，按需组装内容</text>
+  <rect x="470" y="382" width="260" height="54" rx="8" fill="#FFFFFF" stroke="#B8CBE0"/>
+  <text x="600" y="406" text-anchor="middle" font-size="14" font-weight="700" fill="#1F4E79">极简审批服务页面</text>
+  <text x="600" y="427" text-anchor="middle" font-size="12" fill="#5A6B7C">仅提供审批所需信息，无登录框与菜单</text>
+  <rect x="470" y="450" width="260" height="70" rx="8" fill="#EAF6EC" stroke="#8CC79A"/>
+  <text x="600" y="477" text-anchor="middle" font-size="14" font-weight="700" fill="#246B2E">结论回传与访问收敛</text>
+  <text x="600" y="499" text-anchor="middle" font-size="12" fill="#246B2E">一次性安全入口 · 幂等与审计</text>
+
+  <!-- 云之家卡片 -->
+  <rect x="858" y="180" width="274" height="118" rx="10" fill="#F2F7FC" stroke="#8FB2D4" stroke-width="1.5"/>
+  <text x="995" y="212" text-anchor="middle" font-size="18" font-weight="700" fill="#143352">云之家移动端</text>
+  <line x1="885" y1="226" x2="1105" y2="226" stroke="#CFDDEB"/>
+  <text x="995" y="250" text-anchor="middle" font-size="14" fill="#34495E">待办消息卡片</text>
+  <text x="995" y="276" text-anchor="middle" font-size="14" fill="#34495E">移动端审批入口</text>
+  <rect x="858" y="330" width="274" height="66" rx="8" fill="#F7F9FC" stroke="#D5E0EC"/>
+  <text x="995" y="357" text-anchor="middle" font-size="14" font-weight="700" fill="#5A6B7C">原有使用体验不变</text>
+  <text x="995" y="380" text-anchor="middle" font-size="13" fill="#5A6B7C">照常接收消息、查看并审批</text>
+  <rect x="858" y="430" width="274" height="96" rx="8" fill="#F7F9FC" stroke="#D5E0EC"/>
+  <text x="995" y="458" text-anchor="middle" font-size="13" font-weight="700" fill="#5A6B7C">只访问前置机</text>
+  <text x="995" y="484" text-anchor="middle" font-size="13" fill="#5A6B7C">不感知星空地址</text>
+  <text x="995" y="508" text-anchor="middle" font-size="12" fill="#7B8B9B">无需暴露任何 ERP 入口</text>
+
+  <!-- 箭头 1：星空 -> 前置机 -->
+  <line x1="342" y1="248" x2="445" y2="248" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+  <text x="394" y="231" text-anchor="middle" font-size="12" font-weight="700" fill="#1F4E79">①</text>
+  <text x="394" y="270" text-anchor="middle" font-size="11" fill="#1F4E79">只读同步</text>
+  <!-- 箭头 2：前置机 -> 云之家 -->
+  <line x1="755" y1="248" x2="853" y2="248" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+  <text x="804" y="231" text-anchor="middle" font-size="12" font-weight="700" fill="#1F4E79">②</text>
+  <text x="804" y="270" text-anchor="middle" font-size="11" fill="#1F4E79">消息与入口</text>
+  <!-- 箭头 3：云之家 -> 前置机 -->
+  <line x1="853" y1="468" x2="755" y2="468" stroke="#1F4E79" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+  <text x="804" y="451" text-anchor="middle" font-size="12" font-weight="700" fill="#1F4E79">③</text>
+  <text x="804" y="490" text-anchor="middle" font-size="11" fill="#1F4E79">打开并审批</text>
+  <!-- 箭头 4：前置机 -> 星空 -->
+  <line x1="445" y1="468" x2="342" y2="468" stroke="#2E7D32" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+  <text x="394" y="451" text-anchor="middle" font-size="12" font-weight="700" fill="#2E7D32">④</text>
+  <text x="394" y="490" text-anchor="middle" font-size="11" fill="#2E7D32">结论回交</text>
+
+  <!-- 底部结论条 -->
+  <rect x="40" y="618" width="1120" height="42" rx="8" fill="#143352"/>
+  <text x="600" y="645" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">核心效果：公网攻击面收敛至单一前置机 · 星空不暴露、不二开 · 审批业务与权限仍由星空工作流引擎执行</text>
+</svg>

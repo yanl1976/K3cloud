@@ -1,0 +1,491 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import express from 'express'
+import { loadConfig, ROOT_DIR } from './config.js'
+import { query, closePool } from './db.js'
+import { LocalStore } from './store.js'
+import { syncPending, fetchPendingByAssignId, fetchAssignByAssignId, isResubmitOnly } from './mapper.js'
+import { issueToken, verifyToken } from './token.js'
+import { submitDecision, ApprovalError } from './approval.js'
+import { createWriter } from './writer/xmobile.js'
+import { pushMessages, DEFAULT_MESSAGE_TOKEN_TTL_SECONDS } from './yunzhijia/messenger.js'
+import { resolveEntry, resolveBridgePage, BRIDGE_TOKEN_PARAM } from './entry.js'
+import { matchValidationPath, proxyValidationRequest } from './validation-proxy.js'
+import { loadBillDetailMap, loadBillDetail } from './bill-detail.js'
+import { createIdentityResolver } from './identity.js'
+
+const cfg = loadConfig()
+const store = new LocalStore(cfg.dataDir)
+const writer = await createWriter(cfg)
+const identityResolver = createIdentityResolver({ dbQuery: query })
+const billDetailMap = await loadBillDetailMap(path.join(ROOT_DIR, 'config', 'bill-detail-map.json'))
+const app = express()
+
+app.disable('x-powered-by')
+
+// 云之家「配置数据中心」校验白名单代理：仅转发精确匹配的星空校验路径到内网 IIS
+app.use(async (req, res, next) => {
+  if (!cfg.k3InternalServerUrl || !matchValidationPath(req.path, cfg.validationProxyPaths)) return next()
+  try {
+    const body = await new Promise((resolve, reject) => {
+      const chunks = []
+      req.on('data', chunk => chunks.push(chunk))
+      req.on('end', () => resolve(Buffer.concat(chunks)))
+      req.on('error', reject)
+    })
+    const upstream = await proxyValidationRequest({
+      targetBase: cfg.k3InternalServerUrl,
+      reqPath: req.path,
+      reqQuery: req.query,
+      method: req.method,
+      headers: req.headers,
+      body: body.length ? body : undefined,
+      timeoutMs: cfg.validationProxyTimeoutMs
+    })
+    await store.appendAudit({
+      event: 'validation_proxy', path: req.path, status: upstream.status, ip: req.ip
+    }).catch(err => console.error('[audit]', err.message))
+    res.status(upstream.status)
+    for (const [key, value] of Object.entries(upstream.headers)) res.setHeader(key, value)
+    res.send(upstream.body)
+  } catch (err) {
+    await store.appendAudit({
+      event: 'validation_proxy_failed', path: req.path, error: err.message, ip: req.ip
+    }).catch(e => console.error('[audit]', e.message))
+    res.status(502).type('application/json')
+      .send(JSON.stringify({ error: { code: 'UPSTREAM_ERROR', message: '星空内网校验服务暂不可用' } }))
+  }
+})
+
+app.use(express.json({ limit: '16kb' }))
+app.use((req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  next()
+})
+
+function withDetail(approval, detail) {
+  if (!detail) return approval
+  const summary = [...(approval.billSummary || [])]
+  const seen = new Set(summary.map(row => row.label))
+  for (const row of detail.summary || []) {
+    if (!row.value || seen.has(row.label)) continue
+    seen.add(row.label)
+    summary.push(row)
+  }
+  const hasEntries = detail.entries?.columns?.length && detail.entries?.rows?.length
+  return {
+    ...approval,
+    billSummary: summary,
+    billEntries: hasEntries ? detail.entries : approval.billEntries
+  }
+}
+
+function publicApproval(item, detail = null) {
+  const { receiverIds, operationNumber, locked, defaultResult, demo, ...rest } = item
+  // 已处理待办（或签他人已审/会签全部完成/任务已完成）：只读打开单据，底部按钮显示“已审核/已驳回”
+  if (item.processed) {
+    const processed = {
+      ...rest,
+      buttons: [],
+      processed: true,
+      processedLabel: item.processedLabel || '已处理'
+    }
+    return withDetail(processed, detail)
+  }
+  // 驳回退回开始节点后的「重新提交」任务：中转不展示审批页，前端自动关闭退出
+  if (isResubmitOnly(item)) return { ...rest, buttons: [], exitOnly: true }
+  return withDetail(rest, detail)
+}
+
+async function billDetailFor(item) {
+  if (!billDetailMap) return null
+  try {
+    return await loadBillDetail({
+      dbQuery: query,
+      map: billDetailMap,
+      objectTypeId: item.objectTypeId,
+      keyValue: item.keyValue
+    })
+  } catch (err) {
+    console.error('[bill-detail] 查询明细失败:', err.message)
+    return null
+  }
+}
+
+// 页面打开/提交前按 FASSIGNID 实时回源：或签他人已抢先审批、会签下一人激活、任务已完成时，
+// 快照中的旧状态必须立即纠正；回源为空说明任务已不在在审，移除快照后继续查询该任务是否已处理，
+// 已处理则返回只读“已审核”页面数据，让第二人仍可打开单据查看。
+async function loadApprovalItem(assignId) {
+  const id = String(assignId || '').trim()
+  if (!id) return null
+  // 演示/测试待办（demo=true）：不查星空、不因回源为空被移除，直接使用快照中的演示项
+  const snapshot = await store.readSnapshot()
+  const cached = snapshot.items?.[id]
+  if (cached?.demo === true) return cached
+  let fresh
+  try {
+    fresh = await fetchPendingByAssignId({ dbQuery: query, assignId: id })
+  } catch (err) {
+    console.error('[refresh] 回源待办失败:', err.message)
+    return cached || null
+  }
+  if (fresh) {
+    await store.replaceSnapshotItem(fresh).catch(err => console.error('[refresh] 替换快照失败:', err.message))
+    return fresh
+  }
+  await store.removeSnapshotItem(id).catch(err => console.error('[refresh] 移除快照失败:', err.message))
+  try {
+    const handled = await fetchAssignByAssignId({ dbQuery: query, assignId: id })
+    return handled || null
+  } catch (err) {
+    console.error('[refresh] 查询已处理待办失败:', err.message)
+    return null
+  }
+}
+
+function sendProcessedPage(res) {
+  return res.status(409).type('text/html; charset=utf-8')
+    .send('<!doctype html><meta charset="utf-8"><title>待办已处理</title><p style="font:16px sans-serif;padding:24px">该待办已处理或已完成，无需重复审批，请返回云之家待办列表。</p>')
+}
+
+function requireInternalKey(req, res, next) {
+  const key = String(req.get('x-internal-key') || '')
+  const a = Buffer.from(key)
+  const b = Buffer.from(cfg.internalApiKey)
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: '内网密钥无效' } })
+  }
+  next()
+}
+
+let lastSyncError = null
+async function runSync() {
+  const result = await syncPending({ dbQuery: query, store, limit: cfg.syncLimit })
+  lastSyncError = null
+  return result
+}
+
+app.get('/api/health', async (req, res) => {
+  try {
+    const snapshot = await store.readSnapshot()
+    res.json({
+      ok: true,
+      snapshotAt: snapshot.snapshotAt,
+      pendingCount: Object.keys(snapshot.items || {}).length,
+      writeMode: cfg.writeMode,
+      protocolConfirmed: Boolean(writer.protocol),
+      publicBaseUrlConfigured: Boolean(cfg.publicBaseUrl),
+      validationProxyEnabled: Boolean(cfg.k3InternalServerUrl),
+      entryPathPrefix: cfg.k3PublicPathPrefix,
+      messageTokenTtlSeconds: cfg.messageTokenTtlSeconds,
+      lastSyncError
+    })
+  } catch (err) {
+    res.status(500).json({ error: { code: 'HEALTH_ERROR', message: err.message } })
+  }
+})
+
+app.get('/style.css', (req, res) => {
+  res.type('text/css').sendFile(path.join(ROOT_DIR, 'public', 'style.css'))
+})
+
+app.get('/app.js', (req, res) => {
+  res.type('application/javascript').sendFile(path.join(ROOT_DIR, 'public', 'app.js'))
+})
+
+function publicPathPrefix() {
+  try {
+    const p = new URL(cfg.publicBaseUrl).pathname.replace(/\/+$/, '')
+    return p === '/' ? '' : p
+  } catch {
+    return ''
+  }
+}
+
+async function renderApprovalPage(res, { token, item, payload }) {
+  const html = await fs.readFile(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8')
+  const assetPrefix = publicPathPrefix()
+  const exitOnly = !item.processed && isResubmitOnly(item)
+  const detail = exitOnly ? null : await billDetailFor(item)
+  const data = JSON.stringify({ token, approval: publicApproval(item, detail), apiBase: assetPrefix })
+    .replace(/</g, '\\u003c')
+  await store.appendAudit({
+    event: 'message_opened',
+    assignId: payload.assignId,
+    receiverId: payload.receiverId,
+    jti: payload.jti,
+    processed: Boolean(item.processed)
+  }).catch(err => console.error('[audit]', err.message))
+  // 允许加载云之家官方 JS 桥 qing.js（静态脚本域 static.yunzhijia.com）用于原生关闭当前 WebView
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://static.yunzhijia.com; connect-src 'self' https://static.yunzhijia.com https://www.yunzhijia.com; frame-src 'self' xuntong: cloudhub: https://static.yunzhijia.com https://www.yunzhijia.com; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors *")
+  const rendered = html.replace('__APPROVAL_JSON__', data).split('__ASSET_PREFIX__').join(assetPrefix)
+  res.type('text/html; charset=utf-8').send(rendered)
+}
+
+app.get('/a/:token', async (req, res) => {
+  const v = verifyToken(req.params.token, cfg.tokenSecret)
+  if (!v.ok) {
+    return res.status(401).type('text/html; charset=utf-8')
+      .send('<!doctype html><meta charset="utf-8"><title>审批链接无效</title><p style="font:16px sans-serif;padding:24px">审批链接无效或已过期，请联系发起人重新发送。</p>')
+  }
+  const item = await loadApprovalItem(v.payload.assignId)
+  if (!item) {
+    return res.status(404).type('text/html; charset=utf-8')
+      .send('<!doctype html><meta charset="utf-8"><title>待办已处理</title><p style="font:16px sans-serif;padding:24px">该待办已处理或已完成，请返回云之家待办列表。</p>')
+  }
+  await renderApprovalPage(res, { token: req.params.token, item, payload: v.payload })
+})
+
+app.get('/api/approval/:token', async (req, res) => {
+  const v = verifyToken(req.params.token, cfg.tokenSecret)
+  if (!v.ok) return res.status(401).json({ error: { code: 'TOKEN_INVALID', message: '审批链接无效或已过期' } })
+  const item = await loadApprovalItem(v.payload.assignId)
+  if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '该待办已处理或已完成' } })
+  const detail = !item.processed && isResubmitOnly(item) ? null : await billDetailFor(item)
+  res.json({ token: req.params.token, approval: publicApproval(item, detail) })
+})
+
+// 云之家内嵌页自动识别当前登录用户：前端通过 qing.call('getPersonInfo') 取得用户信息后回传，
+// 服务端按云之家 openid/FEID 映射到星空 FUSERID，再与待办接收人比对，自动绑定审批人身份。
+app.post('/api/approval/identity', async (req, res) => {
+  try {
+    const v = verifyToken(req.body?.token, cfg.tokenSecret)
+    if (!v.ok) return res.status(401).json({ error: { code: 'TOKEN_INVALID', message: '审批链接无效或已过期' } })
+    const item = await loadApprovalItem(v.payload.assignId)
+    if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '该待办已处理或已完成' } })
+    if (item.processed) return res.json({ ok: true, matched: false, reason: 'PROCESSED' })
+    const person = req.body?.person && typeof req.body.person === 'object' ? req.body.person : null
+    const result = person
+      ? await identityResolver.resolveIdentityForItem(item, person)
+      : { matched: false, reason: 'NO_PERSON' }
+    await store.appendAudit({
+      event: 'identity_resolved',
+      assignId: item.assignId,
+      matched: Boolean(result.matched),
+      receiverId: result.receiverId || '',
+      source: result.source || '',
+      reason: result.reason || '',
+      eligible: Boolean(result.eligible)
+    }).catch(err => console.error('[audit]', err.message))
+    const { cloudUserId, ...safe } = result
+    res.json({ ok: true, ...safe })
+  } catch (err) {
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } })
+  }
+})
+
+app.post('/api/approval/decision', async (req, res) => {
+  try {
+    // 提交前强制回源刷新，确保或签/会签状态与页面一致（例如他人已抢先处理）
+    const v = verifyToken(req.body?.token, cfg.tokenSecret)
+    if (v.ok) await loadApprovalItem(v.payload.assignId)
+    const record = await submitDecision({
+      token: req.body?.token,
+      actionResult: req.body?.actionResult,
+      disposition: req.body?.disposition,
+      receiverId: req.body?.receiverId,
+      secret: cfg.tokenSecret,
+      store,
+      writer
+    })
+    res.json({ ok: true, decisionId: record.decisionId, status: record.status })
+  } catch (err) {
+    if (err instanceof ApprovalError) {
+      return res.status(err.status).json({ error: { code: err.code, message: err.message } })
+    }
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } })
+  }
+})
+
+app.post('/api/internal/issue-token', requireInternalKey, async (req, res) => {
+  const assignId = String(req.body?.assignId || '').trim()
+  if (!assignId) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: '缺少 assignId' } })
+  const snapshot = await store.readSnapshot()
+  const item = snapshot.items[assignId]
+  if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '待办不在当前快照中' } })
+  const receiverId = String(req.body?.receiverId || item.receiverIds[0] || '')
+  const token = issueToken({
+    assignId, procInstId: item.procInstId, receiverId,
+    secret: cfg.tokenSecret, ttlSeconds: cfg.tokenTtlSeconds
+  })
+  const origin = cfg.publicBaseUrl || `${req.protocol}://${req.get('host')}`
+  const url = `${origin}/a/${token}`
+  await store.appendAudit({ event: 'token_issued', assignId, receiverId, procInstId: item.procInstId })
+  res.json({ ok: true, token, url, expiresIn: cfg.tokenTtlSeconds })
+})
+
+app.post('/api/internal/push-messages', requireInternalKey, async (req, res) => {
+  try {
+    const result = await pushMessages({
+      store,
+      dbQuery: query,
+      tokenSecret: cfg.tokenSecret,
+      publicBaseUrl: cfg.publicBaseUrl || `${req.protocol}://${req.get('host')}`,
+      ttlSeconds: cfg.messageTokenTtlSeconds,
+      mode: req.body?.mode || 'dry_run',
+      limit: Number(req.body?.limit || 10),
+      assignId: String(req.body?.assignId || ''),
+      force: Boolean(req.body?.force)
+    })
+    res.json(result)
+  } catch (err) {
+    res.status(502).json({ error: { code: 'PUSH_FAILED', message: err.message } })
+  }
+})
+
+app.post('/api/internal/sync', requireInternalKey, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await runSync()) })
+  } catch (err) {
+    lastSyncError = err.message
+    res.status(502).json({ error: { code: 'SYNC_FAILED', message: err.message } })
+  }
+})
+
+// 方案 A 同形变形入口：沿用星空现有链接格式，仅在带 bridge_token 时渲染复刻页
+app.use(async (req, res, next) => {
+  if (req.method !== 'GET') return next()
+  try {
+    const snapshot = await store.readSnapshot()
+    const origin = cfg.publicBaseUrl || `${req.protocol}://${req.get('host')}`
+
+    if (req.query?.[BRIDGE_TOKEN_PARAM] || req.query?.bridgeToken) {
+      const page = resolveBridgePage({
+        path: req.path,
+        query: req.query,
+        items: snapshot.items,
+        tokenSecret: cfg.tokenSecret
+      })
+      if (page.reason === 'NOT_ENTRY_PATH') return next()
+      const token = String(req.query[BRIDGE_TOKEN_PARAM] || req.query.bridgeToken)
+      if (!page.ok) {
+        // 已处理待办不在在审快照中：令牌验签通过后按 assignId 回源，第二人仍可只读打开单据
+        if (page.reason === 'ASSIGN_NOT_FOUND' && page.payload?.assignId) {
+          const handled = await loadApprovalItem(page.payload.assignId)
+          if (handled) {
+            return await renderApprovalPage(res, { token, item: handled, payload: page.payload })
+          }
+        }
+        await store.appendAudit({
+          event: 'k3_entry_rejected',
+          pkId: String(req.query?.pkId || ''),
+          reason: page.reason,
+          ip: req.ip
+        }).catch(err => console.error('[audit]', err.message))
+        return res.status(page.status).type('text/html; charset=utf-8')
+          .send(`<!doctype html><meta charset="utf-8"><title>审批链接无效</title><p style="font:16px sans-serif;padding:24px">${page.message}，请联系流程发起人重新发送。</p>`)
+      }
+      const fresh = await loadApprovalItem(page.item.assignId)
+      if (!fresh) return sendProcessedPage(res)
+      return await renderApprovalPage(res, { token, item: fresh, payload: page })
+    }
+
+    const entryArgs = {
+      path: req.path,
+      query: req.query,
+      items: snapshot.items,
+      acctId: cfg.k3.acctId,
+      tokenSecret: cfg.tokenSecret,
+      ttlSeconds: cfg.messageTokenTtlSeconds,
+      origin,
+      prefix: cfg.k3PublicPathPrefix
+    }
+    let result = resolveEntry(entryArgs)
+    // 云之家消息即时到达，而快照按 SYNC_INTERVAL_MS 周期同步：入口未命中时按 pkId 实时回源一次，
+    // 避免刚发起的单据在同步间隔内被误判“已处理”，同时兜底待办数超过 SYNC_LIMIT 的老单。
+    if (!result.ok && result.reason === 'ASSIGN_NOT_FOUND' && result.pkId) {
+      const fresh = await fetchPendingByAssignId({ dbQuery: query, assignId: result.pkId })
+        .catch(err => { console.error('[entry] 回源待办失败', err.message); return null })
+      if (fresh) {
+        await store.mergeSnapshotItem(fresh).catch(err => console.error('[entry] 合并快照失败', err.message))
+        result = resolveEntry({ ...entryArgs, items: { ...snapshot.items, [fresh.assignId]: fresh } })
+        if (result.ok) {
+          await store.appendAudit({
+            event: 'k3_entry_refreshed',
+            pkId: result.pkId,
+            assignId: result.assignId,
+            ip: req.ip
+          }).catch(err => console.error('[audit]', err.message))
+        }
+      } else {
+        // 任务已处理（或签他人已审/会签已完成）：允许第二人继续进入只读“已审核”页面
+        const handled = await fetchAssignByAssignId({ dbQuery: query, assignId: result.pkId })
+          .catch(err => { console.error('[entry] 回源已处理待办失败', err.message); return null })
+        if (handled) {
+          result = resolveEntry({ ...entryArgs, items: { ...snapshot.items, [handled.assignId]: handled } })
+          if (result.ok) {
+            await store.appendAudit({
+              event: 'k3_entry_processed',
+              pkId: result.pkId,
+              assignId: result.assignId,
+              ip: req.ip
+            }).catch(err => console.error('[audit]', err.message))
+          }
+        }
+      }
+    }
+    if (result.reason === 'NOT_ENTRY_PATH') return next()
+    if (!result.ok) {
+      await store.appendAudit({
+        event: 'k3_entry_rejected',
+        pkId: String(req.query?.pkId || req.query?.pkid || ''),
+        reason: result.reason,
+        ip: req.ip
+      }).catch(err => console.error('[audit]', err.message))
+      return res.status(result.status).type('text/html; charset=utf-8')
+        .send(`<!doctype html><meta charset="utf-8"><title>审批链接无效</title><p style="font:16px sans-serif;padding:24px">${result.message}，请联系流程发起人重新发送。</p>`)
+    }
+    await store.appendAudit({
+      event: 'k3_entry_hit',
+      pkId: result.pkId,
+      assignId: result.assignId,
+      acctId: result.acctId,
+      receiverId: result.receiverId,
+      multiReceiver: result.multiReceiver,
+      ambiguous: result.ambiguous,
+      ip: req.ip
+    }).catch(err => console.error('[audit]', err.message))
+    res.redirect(302, result.url)
+  } catch (err) {
+    next(err)
+  }
+})
+
+if (process.env.DEBUG_UNKNOWN_ROUTES === '1') {
+  app.use((req, res, next) => {
+    store.appendAudit({
+      event: 'unmatched_request',
+      method: req.method,
+      path: req.path,
+      queryKeys: Object.keys(req.query || {}),
+      ua: String(req.get('user-agent') || '').slice(0, 160),
+      ip: req.ip
+    }).catch(err => console.error('[audit]', err.message))
+    next()
+  })
+}
+
+const server = app.listen(cfg.port, cfg.host, () => {
+  console.log(`[approval-bridge] listening ${cfg.host}:${cfg.port} writeMode=${cfg.writeMode}`)
+})
+
+if (cfg.syncIntervalMs > 0) {
+  runSync().catch(err => { lastSyncError = err.message; console.error('[sync]', err.message) })
+  setInterval(() => {
+    runSync().catch(err => { lastSyncError = err.message; console.error('[sync]', err.message) })
+  }, cfg.syncIntervalMs).unref()
+}
+
+export async function stop() {
+  await new Promise(resolve => server.close(resolve))
+  await closePool()
+}
+
+async function shutdown() {
+  await stop()
+  process.exit(0)
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)

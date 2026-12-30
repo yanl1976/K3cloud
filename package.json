@@ -1,0 +1,24 @@
+{
+  "name": "k3cloud-approval-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "零星空二开的极简审批中间件：一次性令牌、JSON 快照、星空原生移动审批协议代发",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "sync": "node src/cli.js sync",
+    "test-link": "node src/cli.js test-link",
+    "push-messages": "node src/cli.js push-messages",
+    "entry-test": "node src/cli.js entry-test",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mssql": "^11.0.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>审批</title>
+  <link rel="stylesheet" href="__ASSET_PREFIX__/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <span class="back" id="back" aria-label="返回">‹</span>
+    <h1 id="title">审批详情</h1>
+    <span class="topbar-right"></span>
+  </header>
+  <main>
+    <section class="card">
+      <div class="card-title">流程审批</div>
+      <dl id="summary"></dl>
+    </section>
+    <section class="card" id="identity-card" hidden>
+      <div class="card-title" id="identity-title">当前审批人</div>
+      <div class="identity-tip" id="identity-tip"></div>
+      <div id="identities" class="identity-list"></div>
+    </section>
+    <section class="card" id="opinion-card">
+      <div class="card-title">审批意见</div>
+      <textarea id="opinion" rows="3" maxlength="500" placeholder="请输入审批意见（选填）"></textarea>
+    </section>
+    <section class="card" id="entries-card" hidden>
+      <div class="card-title">明细</div>
+      <div class="table-wrap"><table id="entries"></table></div>
+    </section>
+    <section class="card" id="trace-card" hidden>
+      <div class="card-title">审批轨迹</div>
+      <ul id="trace"></ul>
+    </section>
+    <div id="message" class="message" hidden></div>
+    <div class="footnote">本页由审批中转服务提供，仅展示授权范围内的审批内容</div>
+  </main>
+  <footer class="actions" id="actions"></footer>
+  <script type="application/json" id="approval-data">__APPROVAL_JSON__</script>
+  <script src="https://static.yunzhijia.com/public/js/qing/latest/qing.js"></script>
+  <script src="__ASSET_PREFIX__/app.js"></script>
+</body>
+</html>
