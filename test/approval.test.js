@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { issueToken } from '../src/token.js'
 import { submitDecision, ApprovalError } from '../src/approval.js'
+import { LocalStore } from '../src/store.js'
 
 const SECRET = 'test-secret-with-at-least-32-characters-long'
 const ITEM = {
@@ -245,4 +249,38 @@ test('回写失败时释放本次令牌，允许使用同一链接重试', async
   assert.equal(rec.status, 'submitted')
   assert.equal(rec.attempt, undefined)
   assert.equal(attempts, 2)
+})
+
+test('并发提交同一待办：LocalStore 决策锁保证只有一次通过幂等检查并只回写一次', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'k3-approval-'))
+  try {
+    const store = new LocalStore(dir)
+    await store.writeSnapshot({ a1: ITEM })
+    let calls = 0
+    const writer = {
+      submit: async () => {
+        calls += 1
+        await new Promise(resolve => setTimeout(resolve, 30))
+        return { status: 'submitted' }
+      }
+    }
+    const token1 = issueFor('a1', '100077')
+    const token2 = issueFor('a1', '100077')
+    const results = await Promise.allSettled([
+      submitDecision({ token: token1, actionResult: 'Consent', secret: SECRET, store, writer }),
+      submitDecision({ token: token2, actionResult: 'Consent', secret: SECRET, store, writer })
+    ])
+    const fulfilled = results.filter(r => r.status === 'fulfilled')
+    const rejected = results.filter(r => r.status === 'rejected')
+    assert.equal(fulfilled.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].reason instanceof ApprovalError, true)
+    assert.equal(rejected[0].reason.code, 'ALREADY_DECIDED')
+    assert.equal(calls, 1)
+    const decisions = await store.readDecisions()
+    assert.equal(decisions.a1.status, 'submitted')
+    assert.equal(Object.keys(decisions.__usedTokens || {}).length, 1)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 })

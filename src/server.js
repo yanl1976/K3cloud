@@ -19,6 +19,7 @@ import { loadXmobileDetail } from './xmobile-reader.js'
 import { applyXmobileToItem } from './xmobile-enrich.js'
 import { AttachmentError, downloadAttachmentForItem } from './attachments.js'
 import { applyTestApproverOverride, resolveOriginalView } from './test-override.js'
+import { createRateLimiter, isInternalRequest, readBodyLimited } from './internal-guard.js'
 
 const cfg = loadConfig()
 const store = new LocalStore(cfg.dataDir)
@@ -32,15 +33,33 @@ const app = express()
 app.disable('x-powered-by')
 
 // 云之家「配置数据中心」校验白名单代理：仅转发精确匹配的星空校验路径到内网 IIS
+const PROXY_ALLOWED_METHODS = new Set(['GET', 'POST', 'HEAD'])
+const validationProxyLimiter = createRateLimiter({ windowMs: 60000, max: cfg.validationProxyRateLimit })
 app.use(async (req, res, next) => {
   if (!cfg.k3InternalServerUrl || !matchValidationPath(req.path, cfg.validationProxyPaths)) return next()
+  if (!PROXY_ALLOWED_METHODS.has(req.method)) {
+    return res.status(405).json({ error: { code: 'METHOD_NOT_ALLOWED', message: '不支持的请求方法' } })
+  }
+  const limiterKey = String(req.headers?.['x-real-ip'] || req.socket?.remoteAddress || req.ip || 'unknown')
+  if (!validationProxyLimiter.allow(limiterKey)) {
+    await store.appendAudit({
+      event: 'validation_proxy_rate_limited', path: req.path, ip: req.ip
+    }).catch(err => console.error('[audit]', err.message))
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' } })
+  }
+  let body
   try {
-    const body = await new Promise((resolve, reject) => {
-      const chunks = []
-      req.on('data', chunk => chunks.push(chunk))
-      req.on('end', () => resolve(Buffer.concat(chunks)))
-      req.on('error', reject)
-    })
+    body = await readBodyLimited(req, cfg.validationProxyMaxBodyBytes)
+  } catch (err) {
+    if (err.code === 'BODY_TOO_LARGE') {
+      await store.appendAudit({
+        event: 'validation_proxy_body_too_large', path: req.path, ip: req.ip
+      }).catch(e => console.error('[audit]', e.message))
+      return res.status(413).json({ error: { code: 'BODY_TOO_LARGE', message: '请求体过大' } })
+    }
+    throw err
+  }
+  try {
     const upstream = await proxyValidationRequest({
       targetBase: cfg.k3InternalServerUrl,
       reqPath: req.path,
@@ -205,11 +224,27 @@ function sendProcessedPage(res) {
     .send('<!doctype html><meta charset="utf-8"><title>待办已处理</title><p style="font:16px sans-serif;padding:24px">该待办已处理或已完成，无需重复审批，请返回云之家待办列表。</p>')
 }
 
-function requireInternalKey(req, res, next) {
+function isInternalKeyValid(req) {
   const key = String(req.get('x-internal-key') || '')
   const a = Buffer.from(key)
   const b = Buffer.from(cfg.internalApiKey)
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+function publicHostnames() {
+  try {
+    return [new URL(cfg.publicBaseUrl).hostname.toLowerCase()]
+  } catch {
+    return []
+  }
+}
+
+function requireInternalKey(req, res, next) {
+  // 内部管理接口仅允许内网直连（带公网反代头或 Host 为公网域名的一律拒绝）
+  if (!isInternalRequest(req, { allowed: cfg.internalAllowedCidrs, publicHosts: publicHostnames() })) {
+    return res.status(403).json({ error: { code: 'INTERNAL_ONLY', message: '仅允许内网访问' } })
+  }
+  if (!isInternalKeyValid(req)) {
     return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: '内网密钥无效' } })
   }
   next()
@@ -231,25 +266,32 @@ async function runSync() {
 app.get('/api/health', async (req, res) => {
   try {
     const snapshot = await store.readSnapshot()
-    res.json({
+    const internal = isInternalKeyValid(req)
+    const payload = {
       ok: true,
       snapshotAt: snapshot.snapshotAt,
       pendingCount: Object.keys(snapshot.items || {}).length,
       writeMode: cfg.writeMode,
       sqlEnabled: false,
-      webApiConfigured: Boolean(cfg.k3.serverUrl && cfg.k3.acctId && cfg.k3.appId && cfg.k3.appSecret),
-      protocolConfirmed: Boolean(writer.protocol),
-      publicBaseUrlConfigured: Boolean(cfg.publicBaseUrl),
-      validationProxyEnabled: Boolean(cfg.k3InternalServerUrl),
-      entryPathPrefix: cfg.k3PublicPathPrefix,
-      messageTokenTtlSeconds: cfg.messageTokenTtlSeconds,
-      testApproverOverride: cfg.testApproverOverride
-        ? { id: cfg.testApproverOverride.id, name: cfg.testApproverOverride.name, since: cfg.testApproverOverride.since, objectTypes: cfg.testApproverOverride.objectTypes }
-        : null,
-      lastSyncError
-    })
+      lastSyncError: internal ? lastSyncError : (lastSyncError ? 'SYNC_FAILED' : null)
+    }
+    // 内部配置详情仅对携带有效 x-internal-key 的请求返回，避免公网暴露测试人/内部地址等运行细节
+    if (internal) {
+      Object.assign(payload, {
+        webApiConfigured: Boolean(cfg.k3.serverUrl && cfg.k3.acctId && cfg.k3.appId && cfg.k3.appSecret),
+        protocolConfirmed: Boolean(writer.protocol),
+        publicBaseUrlConfigured: Boolean(cfg.publicBaseUrl),
+        validationProxyEnabled: Boolean(cfg.k3InternalServerUrl),
+        entryPathPrefix: cfg.k3PublicPathPrefix,
+        messageTokenTtlSeconds: cfg.messageTokenTtlSeconds,
+        testApproverOverride: cfg.testApproverOverride
+          ? { id: cfg.testApproverOverride.id, name: cfg.testApproverOverride.name, since: cfg.testApproverOverride.since, objectTypes: cfg.testApproverOverride.objectTypes }
+          : null
+      })
+    }
+    res.json(payload)
   } catch (err) {
-    res.status(500).json({ error: { code: 'HEALTH_ERROR', message: err.message } })
+    res.status(500).json({ error: { code: 'HEALTH_ERROR', message: '健康检查失败' } })
   }
 })
 
@@ -270,7 +312,22 @@ function publicPathPrefix() {
   }
 }
 
+async function isTokenUsed(jti) {
+  if (!jti) return false
+  try {
+    const decisions = await store.readDecisions()
+    return Boolean(decisions.__usedTokens?.[jti])
+  } catch {
+    return false
+  }
+}
+
 async function renderApprovalPage(res, { token, item, payload }) {
+  // 已成功提交过审批的令牌不再渲染可操作页面（已处理待办仍可只读查看）
+  if (!item.processed && await isTokenUsed(payload?.jti)) {
+    return res.status(409).type('text/html; charset=utf-8')
+      .send('<!doctype html><meta charset="utf-8"><title>审批链接已使用</title><p style="font:16px sans-serif;padding:24px">该审批链接已使用，如需查看请返回云之家待办列表。</p>')
+  }
   const html = await fs.readFile(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8')
   const assetPrefix = publicPathPrefix()
   const data = JSON.stringify({ token, approval: publicApproval(item), apiBase: assetPrefix })
@@ -307,6 +364,9 @@ app.get('/api/approval/:token', async (req, res) => {
   if (!v.ok) return res.status(401).json({ error: { code: 'TOKEN_INVALID', message: '审批链接无效或已过期' } })
   const item = await loadApprovalItem(v.payload.assignId)
   if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '该待办已处理或已完成' } })
+  if (!item.processed && await isTokenUsed(v.payload.jti)) {
+    return res.status(409).json({ error: { code: 'TOKEN_USED', message: '该审批链接已使用' } })
+  }
   res.json({ token: req.params.token, approval: publicApproval(item) })
 })
 
@@ -586,6 +646,13 @@ if (process.env.DEBUG_UNKNOWN_ROUTES === '1') {
     next()
   })
 }
+
+// 统一错误处理：不向客户端暴露异常堆栈与内部路径（NODE_ENV 未设置时 Express 默认会输出堆栈）
+app.use((err, req, res, next) => {
+  console.error('[unhandled]', err?.stack || err?.message || err)
+  if (res.headersSent) return next(err)
+  res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: '服务内部错误' } })
+})
 
 const server = app.listen(cfg.port, cfg.host, () => {
   console.log(`[approval-bridge] listening ${cfg.host}:${cfg.port} writeMode=${cfg.writeMode}`)

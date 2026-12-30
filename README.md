@@ -44,7 +44,9 @@ npm test
 | `K3_SERVER_URL` / `K3_ACCT_ID` / `K3_APP_ID` / `K3_APP_SECRET` / `K3_USERNAME` | 星空移动平台官方免登参数（内网地址）；`K3_USERNAME` 为集成用户，用于标准 WebAPI 登录与 xmobile 只读加载，真实回写按待办接收人 `FNAME` 动态签名 |
 | `K3_WEBAPI_PAGE_SIZE` / `K3_WEBAPI_TIMEOUT_MS` | 标准 WebAPI 分页大小（默认 2000）与超时（默认 30000ms） |
 | `XMOBILE_CACHE_TTL_MS` | xmobile 只读加载短 TTL 缓存（默认 15000ms，页面渲染/身份识别/提交前回源复用） |
-| `IDENTITY_MAP_FILE` | 云之家 openid → 星空 FUSERID 本地映射文件（默认 `DATA_DIR/identity-map.json`，运行时学习 + 可选一次性导出） |
+| `IDENTITY_MAP_FILE` | 云之家 openid → 星空 FUSERID 本地映射文件（默认 `DATA_DIR/identity-map.json`，仅运维维护；不再按客户端姓名自动学习） |
+| `INTERNAL_ALLOWED_CIDRS` | 可选：`/api/internal/*` 允许的直连来源白名单（IP/CIDR 逗号分隔）；留空表示仅回环与私网直连，带公网反代头或公网 Host 的请求一律 403 |
+| `VALIDATION_PROXY_RATE_LIMIT` / `VALIDATION_PROXY_MAX_BODY_BYTES` | 校验白名单代理限制：单 IP 每分钟次数（默认 60）与请求体上限（默认 65536 字节） |
 | `YUNZHIJIA_CONTACT_TOKEN` / `YUNZHIJIA_CONTACT_SCOPE` | 可选：云之家通讯录只读接口凭据（需后台开通通讯录权限）；未配置时仅用本地映射文件 |
 | `APPROVAL_WRITE_MODE` | `dry_run`（默认，仅记录待发报文）或 `live`（真实提交） |
 | `XMOBILE_PROTOCOL_FILE` | 经抓包确认的原生 xmobile 多步协议模板路径（`config/xmobile-protocol.json`） |
@@ -63,7 +65,7 @@ npm test
 - **驳回重审（Reject）**：复现星空原生驳回弹窗的必要步骤——弹窗 `LoadData` 含「下一步处理人」控件 `FHANDLERENTITY` 时，先 `InvokeControlMethod SelectRows [[0]]` 选中首行候选，再在 `Submit` 的 `pparams` 首项提交 `{"FHANDLERENTITY":{"fieldKey":"Selected","row":0,"selRows":"0","isClientNewRow":false,"clientNewRows":""}}`；否则星空返回 `ShowErrMsg`「待办任务提交失败：下一步处理人为空，请手工指定！」。驳回成功后由星空工作流自行退回「开始节点」等待发起人重新提交（中转不改流程语义）。星空返回 `ShowErrMsg` 或非 JSON 错误页时统一转为可读中文错误（前端先读文本再 `try JSON.parse`，不再出现 `Unexpected token`）。
 - **审批/驳回后关闭退出**：页面使用云之家桥原始接口 `qing.call('closeWebView', {})` 直接关闭当前 WebView（不再经 `closeDialog` 等待 `getJsBridgeRequestParams` 回调），失败时轮询等待桥就绪后兜底 `history.back()`/`window.close()`。
 - **退回后的「重新提交」任务**：驳回退回开始节点后，星空会给发起人生成 `Consent`（`OperationKey=Submit`、中文名「重新提交」）待办，中转将其识别为退回重提任务（`resubmit=true`、`isResubmitOnly`）：不复刻审批页、不显示「重新提交」按钮，接口返回 `exitOnly:true` 与空 `buttons`，页面显示提示后自动关闭退出；`/api/approval/decision` 也拒绝经中转提交重新提交动作。
-- **多接收人身份识别（或签 / 串行会签 / 并行会签）**：云之家内嵌 WebView 打开页面时，复刻页调用云之家 JS 桥 `qing.call('getPersonInfo')` 取当前登录用户信息，回传 `POST /api/approval/identity`；中转端（`src/identity.js`）优先按云之家唯一串号（openid）查本地映射文件 `data/identity-map.json` 映射到星空 `FUSERID`，未命中时用姓名唯一匹配兜底，姓名匹配成功即把 openid→FUSERID 学习落盘；与待办接收人比对后自动绑定身份。识别成功后页面顶部「当前审批人」直接显示本人姓名，无需手动选择；若识别到的人员已提交/尚未轮到串行会签，则提示状态并禁用提交按钮。桥不可用（桌面浏览器）、云之家账号未映射到星空用户（如演示假身份）或返回信息不足时会回退「选择本人身份」单选列表（每人带状态：待处理 / 等待前序会签 / 已提交·同意 / 已提交·驳回 / 已跳过，仅当前可操作身份可勾选；只剩一个可操作身份时自动选中）。提交时携带 `receiverId`，服务端校验其属于该待办接收人且在当前 `eligibleReceiverIds` 中，再以该人姓名免登代发。或签第一人提交后任务即完成并从快照移除；第二人再点同一条云之家消息仍可打开只读单据页（`processed:true`，底部按钮变为不可点击的「已审核/已驳回」，隐藏意见输入与身份选择，显示处理人与处理结果）；若第二人在旧页面再点提交则回源发现任务已完成并返回已处理提示。会签按 `assignId:receiverId` 逐人幂等，同一人重复提交被 `ALREADY_DECIDED` 拒绝。页面打开与提交前均按 `FASSIGNID` 实时回源刷新，确保串行会签轮到下一人、或签他人抢先审批时状态准确。
+- **多接收人身份识别（或签 / 串行会签 / 并行会签）**：云之家内嵌 WebView 打开页面时，复刻页调用云之家 JS 桥 `qing.call('getPersonInfo')` 取当前登录用户信息，回传 `POST /api/approval/identity`；中转端（`src/identity.js`）仅按云之家唯一串号（openid/FEID）查本地映射文件 `data/identity-map.json` 映射到星空 `FUSERID`，命中且为待办接收人时才自动绑定身份（`source=cloudId`）。未命中时姓名只用于提示（`reason=NAME_ONLY`、`suggested` 字段），**不自动绑定、不落盘学习**，页面回退「选择本人身份」单选列表由用户手动确认。识别成功后页面顶部「当前审批人」直接显示本人姓名，无需手动选择；若识别到的人员已提交/尚未轮到串行会签，则提示状态并禁用提交按钮。桥不可用（桌面浏览器）、云之家账号未映射到星空用户（如演示假身份）或返回信息不足时会回退「选择本人身份」单选列表（每人带状态：待处理 / 等待前序会签 / 已提交·同意 / 已提交·驳回 / 已跳过，仅当前可操作身份可勾选；只剩一个可操作身份时自动选中）。提交时携带 `receiverId`，服务端校验其属于该待办接收人且在当前 `eligibleReceiverIds` 中，再以该人姓名免登代发。或签第一人提交后任务即完成并从快照移除；第二人再点同一条云之家消息仍可打开只读单据页（`processed:true`，底部按钮变为不可点击的「已审核/已驳回」，隐藏意见输入与身份选择，显示处理人与处理结果）；若第二人在旧页面再点提交则回源发现任务已完成并返回已处理提示。会签按 `assignId:receiverId` 逐人幂等，同一人重复提交被 `ALREADY_DECIDED` 拒绝。页面打开与提交前均按 `FASSIGNID` 实时回源刷新，确保串行会签轮到下一人、或签他人抢先审批时状态准确。
 - **实时状态刷新与已处理只读页**：快照同步按 `SYNC_INTERVAL_MS` 周期全量覆盖；打开复刻页、查询 `/api/approval/:token` 与提交 `/api/approval/decision` 时按 `FASSIGNID` 实时回源（`fetchPendingByAssignId` → 标准 WebAPI `WF_AssignmentBill(FStatus=0)`），命中则覆盖快照项（`replaceSnapshotItem`）；回源为空说明已不在在审，移除快照项后调用 `fetchAssignByAssignId` 依次查询 `WF_AssignmentHisBill`、`WF_AssignmentBillEndHis`：查到已处理任务时渲染只读页面（`processed:true`、`buttons:[]`、`processedLabel` 由 `FPreResultName` 映射 审核通过→已审核、驳回重审→已驳回、终止流程→已终止，`processedBy` 取实际处理的接收人），不再直接报「已处理」。
 - **按钮与逐人状态**：标准 WebAPI 不提供审批按钮/会签策略字段，页面渲染时以各接收人本人姓名执行 xmobile 只读 `SignLogin → GetDynamicFormConfig → CallByUrl → LoadData`（不调用 `ButtonClick`、不写数据）读取各自可见按钮树：有 `Consent/Reject` 为可操作，仅 `FFeedback/FMore` 为等待（串行会签）；任务仍在审且已有接收人处理过时判定为并行会签；集成用户只读加载仅用于已处理页面或无可用本人身份时补齐单据内容。无法读取本人按钮时页面提示云通行证未激活等原因。
 - **演示/测试待办（`demo:true`）**：直接写入快照的演示项不查询、不回写星空（`XMobileWriter.submit` 对 `demo:true` 只走 dry_run 预览且不发起网络请求），`syncPending` 全量同步时保留快照中的演示项不被覆盖；在该演示待办上选择身份并通过后会直接转为只读已处理状态，用于验证或签第二人看到「已审核」。删除演示项需从 `data/approval-snapshot.json` 移除对应键（同步不会自动删除）。
@@ -93,7 +95,7 @@ npm run entry-test [assignId]
 
 ## 方案 B（备选）：中间件主动调用云之家开放平台推送
 
-`src/yunzhijia/` 读取本地身份映射文件 `data/identity-map.json`（身份识别学习 + 可选一次性导出）把 `FUSERID` 映射为 `FOPENID`；配置 `YUNZHIJIA_CONTACT_TOKEN` 后还会按姓名调用云之家通讯录只读接口补全。为每位审批人签发一次性令牌链接并调用云之家消息接口，默认 `dry_run`。仅当方案 A 不可行时启用，且需先关闭星空「发送第三方消息」避免重复，并确认 `YUNZHIJIA_MESSAGE_PATH` 后再切 `live`。
+`src/yunzhijia/` 读取本地身份映射文件 `data/identity-map.json`（运维维护/一次性导出）把 `FUSERID` 映射为 `FOPENID`；配置 `YUNZHIJIA_CONTACT_TOKEN` 后还会按姓名调用云之家通讯录只读接口补全。为每位审批人签发一次性令牌链接并调用云之家消息接口，默认 `dry_run`。仅当方案 A 不可行时启用，且需先关闭星空「发送第三方消息」避免重复，并确认 `YUNZHIJIA_MESSAGE_PATH` 后再切 `live`。
 
 ```bash
 npm run push-messages -- --limit=10
@@ -114,16 +116,16 @@ npm run push-messages -- 6adb33007e5cfb --force
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/health` | 快照时间、待办数、回写模式、协议确认状态 |
+| `GET` | `/api/health` | 公开仅返回 `ok/snapshotAt/pendingCount/writeMode/sqlEnabled/lastSyncError`；携带有效 `x-internal-key` 时额外返回协议/代理/测试审批人覆盖等内部配置详情 |
 | `GET` | `/K3Cloud/*` 或 `/mobile/*` | 方案 A 同形入口：无 `bridge_token` 时按 `pkId` 302 到同形变形链接；带 `bridge_token` 时直接渲染复刻页 |
 | `GET` | `/a/:token` | 一次性令牌对应的复刻审批页（只渲染 JSON） |
-| `GET` | `/api/approval/:token` | 审批 JSON（不含内部字段） |
+| `GET` | `/api/approval/:token` | 审批 JSON（不含内部字段）；已使用令牌且任务未处理完成时返回 409 `TOKEN_USED` |
 | `GET` | `/api/approval/:token/attachment/:attId` | 附件白名单下载（验签 + `BOS_Attachment(FID)` 归属校验；标准分块下载/原生回退） |
-| `POST` | `/api/approval/identity` | `{token, person}`，按云之家 `getPersonInfo` 返回信息自动匹配待办接收人（`{matched, receiverId, eligible, ...}`） |
-| `POST` | `/api/approval/decision` | `{token, receiverId?, actionResult, disposition}`，多接收人必须带 `receiverId`；幂等与状态机校验 |
-| `POST` | `/api/internal/issue-token` | 内网签发一次性令牌，需 `x-internal-key` 头 |
-| `POST` | `/api/internal/sync` | 内网触发只读快照同步，需 `x-internal-key` 头 |
-| `POST` | `/api/internal/push-messages` | 内网触发云之家消息生成/推送（`{assignId,limit,mode,force}`），需 `x-internal-key` 头 |
+| `POST` | `/api/approval/identity` | `{token, person}`，按云之家 `getPersonInfo` 的 openid/FEID 映射自动匹配待办接收人；仅姓名匹配时返回 `matched:false, reason:'NAME_ONLY', suggested` 供页面提示，不自动绑定 |
+| `POST` | `/api/approval/decision` | `{token, receiverId?, actionResult, disposition}`，多接收人必须带 `receiverId`；幂等与状态机校验，决策读-改-写串行化 |
+| `POST` | `/api/internal/issue-token` | 内网签发一次性令牌，需 `x-internal-key` 头且仅允许内网直连（公网反代/公网域名 403 `INTERNAL_ONLY`） |
+| `POST` | `/api/internal/sync` | 内网触发只读快照同步，需 `x-internal-key` 头且仅允许内网直连 |
+| `POST` | `/api/internal/push-messages` | 内网触发云之家消息生成/推送（`{assignId,limit,mode,force}`），需 `x-internal-key` 头且仅允许内网直连 |
 
 ## 生产部署与运维
 
@@ -263,7 +265,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://www.tedri.cn:5993/app.js
 | POST | `/K3cloud/Kingdee.BOS.WebApi.ServicesStub.AuthService.ValidateUser.common.kdsvc` | 管理员账号密码校验 |
 | POST | `/K3cloud/Kingdee.K3.Mobile.WebApi.ServicesStub.Services.LightAppMsgService.InitLightAppConfig.common.kdsvc` | 轻应用配置初始化 |
 
-配置：`K3_INTERNAL_SERVER_URL=http://198.168.6.14/k3cloud`（用户已明确授权仅用于上述白名单只读校验代理；`K3_VALIDATION_PROXY_PATHS` 可追加路径，`K3_VALIDATION_PROXY_TIMEOUT_MS` 默认 10000）。`198.168.6.14` 属 `.env` 原边界主机，仅此一项放行，`DB_SERVER` / `K3_SERVER_URL` 仍受 `src/config.js` 硬拦截；代理会过滤上游 `X-Frame-Options: DENY` 与 hop-by-hop 头，审计事件为 `validation_proxy` / `validation_proxy_failed`。
+配置：`K3_INTERNAL_SERVER_URL=http://198.168.6.14/k3cloud`（用户已明确授权仅用于上述白名单只读校验代理；`K3_VALIDATION_PROXY_PATHS` 可追加路径，`K3_VALIDATION_PROXY_TIMEOUT_MS` 默认 10000）。`198.168.6.14` 属 `.env` 原边界主机，仅此一项放行，`DB_SERVER` / `K3_SERVER_URL` 仍受 `src/config.js` 硬拦截；代理会过滤上游 `X-Frame-Options: DENY` 与 hop-by-hop 头，审计事件为 `validation_proxy` / `validation_proxy_failed`。安全加固（2026-12-30）：仅允许 `GET/POST/HEAD`（其他 405）、请求体上限默认 64KB（超限 413 `BODY_TOO_LARGE`）、单 IP 每分钟默认 60 次（超限 429 `RATE_LIMITED`），对应 `VALIDATION_PROXY_MAX_BODY_BYTES` / `VALIDATION_PROXY_RATE_LIMIT`。
 
 现场结论（2026-12-28）：云之家「链接新域名」+ 管理员验证全部通过，5 条路径审计均为 `status:200`，无新的 `unmatched_request`。
 
@@ -283,7 +285,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://www.tedri.cn:5993/app.js
 | 页面报 `Unexpected token ... is not valid JSON` | 服务端或上游返回了 HTML/纯文本错误页；`src/writer/xmobile.js` 已对非 JSON 响应与 `ShowErrMsg` 统一提炼可读错误，`public/app.js` 改为先读文本再解析 JSON |
 | 驳回后出现「重新提交」页面 | 驳回退回开始节点是星空工作流原生行为（发起人会收到「重新提交」待办）；中转已将该类任务识别为 `resubmit`，返回 `exitOnly:true` 并自动关闭页面，不再渲染「重新提交」按钮；若仍出现请确认生产已更新 `src/mapper.js`/`src/server.js`/`public/app.js` 并重启，稍等一轮快照同步 |
 | 驳回后云之家仍提示「您提交的流程已被驳回,请及时处理」 | 该消息由星空工作流引擎经协同云推送（`T_BAS_YUNZHIJIALOG.FMSGSOURCE=业务审批`），文案取自流程定义 `StartActivity.OriginatorModifyAction` 的 `MessageTitle/MessageContent`，不经过中转、中转无法拦截；需在星空【流程设计中心】修改该审批流开始节点「重新提交」动作的标题/内容或关闭云之家通知，保存并发布（非二开，纯配置） |
-| 多接收人身份未能自动识别，页面仍显示「选择本人身份」 | 自动识别依赖云之家客户端内嵌 WebView 的 `qing.call('getPersonInfo')` 与本地 `data/identity-map.json`（openid→FUSERID）；桌面浏览器、演示单（`demo:true`）或云之家账号未映射且姓名无法唯一匹配时会回退手动选择，审核仍可正常提交。首次姓名匹配成功会自动学习 openid 并写入映射文件；可查审计 `grep identity_resolved /opt/K3cloud/data/audit.jsonl \| tail` 看 `matched/reason/source` |
+| 多接收人身份未能自动识别，页面仍显示「选择本人身份」 | 自动识别依赖云之家客户端内嵌 WebView 的 `qing.call('getPersonInfo')` 与本地 `data/identity-map.json`（openid→FUSERID，仅运维维护）；桌面浏览器、演示单（`demo:true`）或云之家账号未映射时会回退手动选择，审核仍可正常提交。姓名匹配仅用于提示（`reason=NAME_ONLY`、`suggested`），不会自动绑定或写入映射文件；可查审计 `grep identity_resolved /opt/K3cloud/data/audit.jsonl \| tail` 看 `matched/reason/source` |
+| 公网访问 `/api/internal/*` 返回 403 `INTERNAL_ONLY` | 预期行为：内部管理接口仅允许内网直连（带 `X-Real-IP`/`X-Forwarded-*` 反代头或 `Host` 为公网域名一律拒绝）；运维请在 20.31 内网地址 `http://192.168.20.31:3200/api/internal/...` 调用并带 `x-internal-key` |
 | 多接收人待办提示「请先选择本人身份」或「当前没有可操作的审批身份」 | 自动识别成功时不会再提示选择；若仍提示说明身份识别失败回退手动选择，需在页面顶部单选本人姓名后提交；若无可选身份，说明待办可能已由他人处理或串行会签尚未轮到当前人（页面打开时会实时回源刷新状态），返回云之家待办列表重新进入即可 |
 | 自动识别成功但提示「当前身份 XXX 的状态为…暂不可提交审批」 | 该接收人已提交或串行会签尚未轮到（状态 `done`/`waiting`/`skipped`），页面按当前身份展示状态并禁用按钮，返回云之家等待待办状态更新后再进入 |
 | 或签第二人点击消息 / 在旧页面提交 | 或签任一接收人处理即完成任务；第二人点击同一条消息时中转回源查询已处理任务（`fetchAssignByAssignId`），仍可打开单据只读页，底部按钮变为不可点击的「已审核/已驳回」并显示处理人；若第二人在已打开但未刷新的旧页面点击提交，提交前强制回源发现任务已不在在审（`ASSIGN_NOT_FOUND`），返回「该待办已处理或已完成」属预期 |

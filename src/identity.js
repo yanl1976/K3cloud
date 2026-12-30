@@ -1,7 +1,7 @@
 // 多接收人审批人身份识别（SQL 已停用）：
-// 1) 云之家唯一串号（openid）→ 星空 FUSERID 本地映射文件（data/identity-map.json）为主
-// 2) 映射未命中时按姓名唯一匹配（同名不猜），成功后把 openid 与 FUSERID 的对应关系学习落盘
-// 3) 均无法识别时返回 matched:false，由页面回退手动选择本人身份
+// 1) 云之家唯一串号（openid）→ 星空 FUSERID 本地映射文件（data/identity-map.json）为唯一自动绑定来源
+// 2) 映射未命中时仅按姓名给出「推测建议」（不自动绑定、不落盘学习），由页面回退手动选择本人身份
+// 3) 身份识别不是权限边界：审批链接本身即凭证，服务端只校验接收人属于该待办且处于可操作状态
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -171,14 +171,20 @@ export function resolveIdentity({ item, person, index } = {}) {
       }
     }
   }
+  // 姓名仅作前端选择提示，不参与自动绑定，避免客户端伪造 person.name 直接命中接收人
+  let suggested = null
   if (!receiverId && names.length) {
     for (const name of names) {
       const target = normalizeName(name)
       if (!target) continue
       const hits = states.filter(st => normalizeName(st.name) === target)
       if (hits.length === 1) {
-        receiverId = String(hits[0].receiverId)
-        source = 'name'
+        const st = hits[0]
+        suggested = {
+          receiverId: String(st.receiverId),
+          name: st.name || String(st.receiverId),
+          eligible: eligibleIds.includes(String(st.receiverId)) && st.state !== 'done' && st.state !== 'skipped'
+        }
         break
       }
     }
@@ -187,7 +193,8 @@ export function resolveIdentity({ item, person, index } = {}) {
   if (!receiverId) {
     return {
       matched: false,
-      reason: mappedUserId ? 'NOT_RECEIVER' : (ids.length || names.length ? 'UNMAPPED' : 'EMPTY'),
+      reason: mappedUserId ? 'NOT_RECEIVER' : (suggested ? 'NAME_ONLY' : (ids.length || names.length ? 'UNMAPPED' : 'EMPTY')),
+      suggested: suggested || undefined,
       cloudUserId: mappedUserId || undefined,
       cloudOpenId: cloudOpenId || undefined
     }
@@ -234,17 +241,8 @@ export function createIdentityResolver({
     async resolveIdentityForItem(item, person) {
       if (!item) return resolveIdentity({ item, person, index: new Map() })
       const index = await getIndex()
-      const result = resolveIdentity({ item, person, index })
-      if (result.matched && result.source === 'name' && result.cloudOpenId && typeof learn === 'function') {
-        try {
-          const key = String(result.cloudOpenId).toLowerCase()
-          if (!index.has(key)) index.set(key, { userId: String(result.receiverId), name: result.name || '' })
-          await learn({ openId: result.cloudOpenId, userId: result.receiverId, name: result.name || '' })
-        } catch (err) {
-          console.error('[identity] 学习 openid 映射失败:', err.message)
-        }
-      }
-      return result
+      // 不再依据客户端提交的姓名自动学习 openid 映射（防伪造 person 污染映射文件）；映射由运维维护
+      return resolveIdentity({ item, person, index })
     },
     clear() { cached = { index: new Map(), loadedAt: 0 } }
   }

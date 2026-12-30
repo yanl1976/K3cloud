@@ -89,15 +89,16 @@ test('resolveIdentity 匹配到的不是该待办接收人时不自动绑定', (
   assert.equal(outsider.reason, 'NOT_RECEIVER')
 })
 
-test('resolveIdentity 映射不到时回退姓名唯一匹配，同名不猜', () => {
+test('resolveIdentity 映射不到时仅按姓名给出建议，不自动绑定，同名不猜', () => {
   const byName = resolveIdentity({
     item: multiItem,
     index: new Map(),
     person: { code: 200, data: { name: '严浪' } }
   })
-  assert.equal(byName.matched, true)
-  assert.equal(byName.receiverId, '100077')
-  assert.equal(byName.source, 'name')
+  assert.equal(byName.matched, false)
+  assert.equal(byName.reason, 'NAME_ONLY')
+  assert.equal(byName.receiverId, undefined)
+  assert.deepEqual(byName.suggested, { receiverId: '100077', name: '严浪', eligible: true })
   const dup = resolveIdentity({
     item: {
       ...multiItem,
@@ -112,6 +113,7 @@ test('resolveIdentity 映射不到时回退姓名唯一匹配，同名不猜', (
     person: { code: 200, data: { name: '张三' } }
   })
   assert.equal(dup.matched, false)
+  assert.equal(dup.suggested, undefined)
 })
 
 test('resolveIdentity 命中但不在可操作状态时标记 eligible=false', () => {
@@ -195,7 +197,7 @@ test('createIdentityResolver 短时缓存本地映射并在 TTL 后刷新', asyn
   assert.ok(loads > before)
 })
 
-test('createIdentityResolver 姓名匹配成功时学习 openid→FUSERID 并写本地文件', async () => {
+test('createIdentityResolver 不因客户端姓名自动学习 openid 映射（防伪造 person 污染映射文件）', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'k3-identity-'))
   try {
     const file = path.join(dir, 'identity-map.json')
@@ -203,15 +205,14 @@ test('createIdentityResolver 姓名匹配成功时学习 openid→FUSERID 并写
     const resolver = createIdentityResolver({ loadIndex: store.loadIndex, learn: store.learn })
     const person = { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e', name: '马家梅' } }
     const first = await resolver.resolveIdentityForItem(multiItem, person)
-    assert.equal(first.matched, true)
-    assert.equal(first.source, 'name')
-    assert.equal(first.receiverId, '100644')
-    // 学习落盘后，同一 openid 再次识别直接走 cloudId
+    assert.equal(first.matched, false)
+    assert.equal(first.reason, 'NAME_ONLY')
+    assert.equal(first.suggested.receiverId, '100644')
+    // 映射文件保持为空：后续同一 openid 仍不能自动绑定
     const loaded = await loadIdentityMapFile(file)
-    assert.equal(loaded.get('64eecd3fe4b07bd2ddbf4a3e').userId, '100644')
+    assert.equal(loaded.size, 0)
     const second = await resolver.resolveIdentityForItem(multiItem, { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e' } })
-    assert.equal(second.source, 'cloudId')
-    assert.equal(second.receiverId, '100644')
+    assert.equal(second.matched, false)
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

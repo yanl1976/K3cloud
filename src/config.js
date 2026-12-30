@@ -95,6 +95,11 @@ export function loadConfig() {
     k3InternalServerUrl,
     validationProxyPaths: [...DEFAULT_PROXY_PATHS, ...extraProxyPaths],
     validationProxyTimeoutMs: Number(process.env.K3_VALIDATION_PROXY_TIMEOUT_MS || 10000),
+    validationProxyMaxBodyBytes: Number(process.env.VALIDATION_PROXY_MAX_BODY_BYTES || 65536),
+    validationProxyRateLimit: Number(process.env.VALIDATION_PROXY_RATE_LIMIT || 60),
+    // 内部管理接口允许的来源白名单（逗号分隔 IP/CIDR）；留空表示仅允许回环与私网地址
+    internalAllowedCidrs: String(process.env.INTERNAL_ALLOWED_CIDRS || '')
+      .split(',').map(s => s.trim()).filter(Boolean),
     k3: {
       serverUrl: k3ServerUrl,
       acctId: process.env.K3_ACCT_ID || '',

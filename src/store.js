@@ -93,7 +93,18 @@ export class LocalStore {
   }
 
   async writeDecisions(decisions) {
-    await atomicWrite(this.decisionsFile, JSON.stringify(decisions, null, 2))
+    return this.enqueueWrite(() => atomicWrite(this.decisionsFile, JSON.stringify(decisions, null, 2)))
+  }
+
+  // 决策读-改-写串行化：fn 内可校验幂等/令牌并修改 decisions，返回后统一原子写盘。
+  // 注意：fn 内不得再调用 enqueueWrite / writeDecisions，否则会自等待死锁。
+  async withDecisionsLock(fn) {
+    return this.enqueueWrite(async () => {
+      const decisions = await this.readDecisions()
+      const result = await fn(decisions)
+      await atomicWrite(this.decisionsFile, JSON.stringify(decisions, null, 2))
+      return result
+    })
   }
 
   async readPushed() {

@@ -12,6 +12,15 @@ export class ApprovalError extends Error {
   }
 }
 
+// 决策读-改-写统一入口：LocalStore 走 withDecisionsLock 串行化；测试/其他 store 回退普通读写
+async function updateDecisions(store, fn) {
+  if (typeof store.withDecisionsLock === 'function') return store.withDecisionsLock(fn)
+  const decisions = await store.readDecisions()
+  const result = await fn(decisions)
+  await store.writeDecisions(decisions)
+  return result
+}
+
 export async function submitDecision({ token, actionResult, disposition, receiverId: requestedReceiverId, secret, store, writer, nowSec = Math.floor(Date.now() / 1000) }) {
   const v = verifyToken(token, secret, nowSec)
   if (!v.ok) {
@@ -67,24 +76,6 @@ export async function submitDecision({ token, actionResult, disposition, receive
 
   // 幂等键：单接收人/或签按 assignId 锁定任务；会签按 assignId:receiverId 逐人一次
   const decisionKey = countersign ? `${assignId}:${effectiveReceiverId}` : assignId
-  const decisions = await store.readDecisions()
-  const blockingStatuses = ['pending', 'submitted', 'dry_run']
-  let existing = decisions[decisionKey]
-  if (!existing && decisionKey !== assignId) {
-    const legacy = decisions[assignId]
-    if (legacy && blockingStatuses.includes(legacy.status) && String(legacy.receiverId || '') === effectiveReceiverId) {
-      existing = legacy
-    }
-  }
-  if (existing && blockingStatuses.includes(existing.status)) {
-    throw new ApprovalError('ALREADY_DECIDED', countersign
-      ? '该审批人已提交过审批结论，不可重复提交'
-      : '该待办已提交过审批结论，不可重复提交', 409)
-  }
-  if (decisions.__usedTokens?.[jti]) {
-    throw new ApprovalError('TOKEN_USED', '该审批链接已使用', 409)
-  }
-
   const decisionId = crypto.randomUUID()
   const record = {
     decisionId,
@@ -99,9 +90,28 @@ export async function submitDecision({ token, actionResult, disposition, receive
     status: 'pending',
     createdAt: new Date().toISOString()
   }
-  decisions[decisionKey] = record
-  decisions.__usedTokens = { ...(decisions.__usedTokens || {}), [jti]: decisionId }
-  await store.writeDecisions(decisions)
+  // 阶段一（锁内）：校验幂等与令牌、写入 pending 与已用令牌，防止并发重复提交
+  await updateDecisions(store, decisions => {
+    const blockingStatuses = ['pending', 'submitted', 'dry_run']
+    let existing = decisions[decisionKey]
+    if (!existing && decisionKey !== assignId) {
+      const legacy = decisions[assignId]
+      if (legacy && blockingStatuses.includes(legacy.status) && String(legacy.receiverId || '') === effectiveReceiverId) {
+        existing = legacy
+      }
+    }
+    if (existing && blockingStatuses.includes(existing.status)) {
+      throw new ApprovalError('ALREADY_DECIDED', countersign
+        ? '该审批人已提交过审批结论，不可重复提交'
+        : '该待办已提交过审批结论，不可重复提交', 409)
+    }
+    if (decisions.__usedTokens?.[jti]) {
+      throw new ApprovalError('TOKEN_USED', '该审批链接已使用', 409)
+    }
+    decisions[decisionKey] = record
+    decisions.__usedTokens = { ...(decisions.__usedTokens || {}), [jti]: decisionId }
+    return record
+  })
   await store.appendAudit({ event: 'decision_received', ...record })
 
   try {
@@ -131,22 +141,27 @@ export async function submitDecision({ token, actionResult, disposition, receive
         processedAt: nowText
       })
     }
-    decisions[decisionKey] = record
-    await store.writeDecisions(decisions)
+    // 阶段三（锁内）：重新读盘写入最终状态，避免覆盖锁外期间其他待办的决策
+    await updateDecisions(store, decisions => {
+      decisions[decisionKey] = record
+      return record
+    })
     await store.appendAudit({ event: 'decision_finished', ...record })
     return record
   } catch (err) {
     record.status = 'failed'
     record.error = String(err.message || err)
     record.finishedAt = new Date().toISOString()
-    decisions[decisionKey] = record
     // 回写失败时释放本次令牌：链接本身未被成功使用，允许用户用同一链接重试
-    if (decisions.__usedTokens?.[jti] === decisionId) {
-      const usedTokens = { ...decisions.__usedTokens }
-      delete usedTokens[jti]
-      decisions.__usedTokens = usedTokens
-    }
-    await store.writeDecisions(decisions)
+    await updateDecisions(store, decisions => {
+      decisions[decisionKey] = record
+      if (decisions.__usedTokens?.[jti] === decisionId) {
+        const usedTokens = { ...decisions.__usedTokens }
+        delete usedTokens[jti]
+        decisions.__usedTokens = usedTokens
+      }
+      return record
+    })
     await store.appendAudit({ event: 'decision_failed', ...record })
     throw new ApprovalError('WRITE_FAILED', `审批结论提交失败：${record.error}`, 502)
   }

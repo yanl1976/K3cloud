@@ -337,7 +337,10 @@
         selectedReceiverId = result.eligible ? String(result.receiverId) : ''
         renderDetectedIdentity(result)
       } else {
-        renderIdentityPicker('未能自动识别您的云之家身份，请选择本人身份')
+        const hintName = result && result.suggested && result.suggested.name ? String(result.suggested.name) : ''
+        renderIdentityPicker(hintName
+          ? `未能自动识别您的云之家身份（姓名可能为「${hintName}」），请选择本人身份`
+          : '未能自动识别您的云之家身份，请选择本人身份')
       }
     } catch (err) {
       renderIdentityPicker('未能自动识别您的云之家身份，请选择本人身份')
