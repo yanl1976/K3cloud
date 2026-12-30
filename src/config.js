@@ -119,6 +119,20 @@ export function loadConfig() {
       ? path.resolve(ROOT_DIR, process.env.YUNZHIJIA_USER_MAP_FILE)
       : path.join(dataDir, 'yunzhijia-user-map.json'),
     syncIntervalMs: Number(process.env.SYNC_INTERVAL_MS || 60000),
-    syncLimit: Number(process.env.SYNC_LIMIT || 2000)
+    syncLimit: Number(process.env.SYNC_LIMIT || 2000),
+    // 测试期审批人覆盖（仅测试库使用，默认关闭）：填写 ID/姓名后，指定范围内的在审待办在中转展示为测试审批人
+    testApproverOverride: (() => {
+      const id = String(process.env.TEST_APPROVER_ID || '').trim()
+      const name = String(process.env.TEST_APPROVER_NAME || '').trim()
+      if (!id && !name) return null
+      if (!id || !name) throw new Error('TEST_APPROVER_ID 与 TEST_APPROVER_NAME 必须同时配置')
+      return {
+        id,
+        name,
+        since: String(process.env.TEST_APPROVER_SINCE || '').trim(),
+        objectTypes: String(process.env.TEST_APPROVER_OBJECT_TYPES || '')
+          .split(',').map(s => s.trim()).filter(Boolean)
+      }
+    })()
   }
 }

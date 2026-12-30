@@ -366,7 +366,7 @@ async function queryFormObjects(webApi, formId, fields, options = {}) {
 }
 
 // 全量同步在审待办：分页拉取 WF_AssignmentBill(FStatus=0)，按 FASSIGNID 聚合多接收人行
-export async function syncPending({ webApi, store, limit = 2000, pageSize = 2000 } = {}) {
+export async function syncPending({ webApi, store, limit = 2000, pageSize = 2000, transform } = {}) {
   if (!webApi || typeof webApi.queryAll !== 'function') throw new Error('syncPending 缺少标准 WebAPI 客户端')
   const rows = await queryFormObjects(webApi, ASSIGN_FORM, ASSIGN_FIELDS, {
     filter: 'FStatus=0',
@@ -376,7 +376,8 @@ export async function syncPending({ webApi, store, limit = 2000, pageSize = 2000
   })
   const items = {}
   for (const [assignId, group] of groupByAssignId(rows)) {
-    const item = toApprovalJson(buildPendingRow(group))
+    let item = toApprovalJson(buildPendingRow(group))
+    if (typeof transform === 'function') item = transform(item) || item
     if (item.assignId) items[item.assignId] = item
   }
   // 演示/测试待办（demo=true）不来自星空，全量同步时保留，避免被覆盖丢弃

@@ -18,6 +18,7 @@ import { createK3WebApi } from './k3webapi.js'
 import { loadXmobileDetail } from './xmobile-reader.js'
 import { applyXmobileToItem } from './xmobile-enrich.js'
 import { AttachmentError, downloadAttachmentForItem } from './attachments.js'
+import { applyTestApproverOverride, resolveOriginalView } from './test-override.js'
 
 const cfg = loadConfig()
 const store = new LocalStore(cfg.dataDir)
@@ -72,7 +73,7 @@ app.use((req, res, next) => {
 })
 
 function publicApproval(item) {
-  const { receiverIds, operationNumber, locked, defaultResult, demo, ...rest } = item
+  const { receiverIds, operationNumber, locked, defaultResult, demo, testOverride, ...rest } = item
   // 已处理待办（或签他人已审/会签全部完成/任务已完成）：只读打开单据，底部按钮显示“已审核/已驳回”
   if (item.processed) {
     return {
@@ -118,29 +119,31 @@ function clearXmobileCache(assignId) {
 // 用 xmobile 只读 LoadData 补齐单据头/明细/附件/轨迹/按钮/逐人状态；配置了标准 WebAPI 明细覆盖的类型再查询覆盖
 async function enrichItem(item) {
   if (!item || item.demo === true) return item
-  const receivers = (Array.isArray(item.receiverIds) ? item.receiverIds : [])
-    .map(id => ({ receiverId: String(id), name: String(item.receiverUsers?.[id] || '') }))
+  // 测试期审批人覆盖项：先用真实接收人视图加载 xmobile（按钮/状态/明细），最后再把展示审批人替换为测试人
+  const source = resolveOriginalView(item)
+  const receivers = (Array.isArray(source.receiverIds) ? source.receiverIds : [])
+    .map(id => ({ receiverId: String(id), name: String(source.receiverUsers?.[id] || '') }))
   let userDetails = []
-  if (!item.processed) {
+  if (!source.processed) {
     userDetails = await Promise.all(
       receivers.filter(r => r.name).map(r =>
-        loadXmobileCached(item.assignId, r.name).then(res => ({ receiverId: r.receiverId, username: r.name, ...res }))
+        loadXmobileCached(source.assignId, r.name).then(res => ({ receiverId: r.receiverId, username: r.name, ...res }))
       )
     )
   }
   let integration = null
-  if (item.processed || !userDetails.some(d => d.ok)) {
-    integration = await loadXmobileCached(item.assignId, cfg.k3.username)
+  if (source.processed || !userDetails.some(d => d.ok)) {
+    integration = await loadXmobileCached(source.assignId, cfg.k3.username)
   }
-  let enriched = applyXmobileToItem(item, userDetails, integration)
-  if (billDetailMap && billDetailMap.types?.[item.objectTypeId]) {
+  let enriched = applyXmobileToItem(source, userDetails, integration)
+  if (billDetailMap && billDetailMap.types?.[source.objectTypeId]) {
     try {
       const override = await loadBillDetail({
         webApi,
         map: billDetailMap,
-        objectTypeId: item.objectTypeId,
-        keyValue: item.keyValue,
-        billNo: item.billNo
+        objectTypeId: source.objectTypeId,
+        keyValue: source.keyValue,
+        billNo: source.billNo
       })
       if (override) {
         const summary = [...(enriched.billSummary || [])]
@@ -161,7 +164,7 @@ async function enrichItem(item) {
       console.error('[bill-detail] WebAPI 明细覆盖查询失败:', err.message)
     }
   }
-  return enriched
+  return applyTestApproverOverride(enriched, cfg.testApproverOverride)
 }
 
 // 页面打开/提交前按 FASSIGNID 实时回源：或签他人已抢先审批、会签下一人激活、任务已完成时，
@@ -214,7 +217,13 @@ function requireInternalKey(req, res, next) {
 
 let lastSyncError = null
 async function runSync() {
-  const result = await syncPending({ webApi, store, limit: cfg.syncLimit, pageSize: cfg.k3WebApiPageSize })
+  const result = await syncPending({
+    webApi,
+    store,
+    limit: cfg.syncLimit,
+    pageSize: cfg.k3WebApiPageSize,
+    transform: item => applyTestApproverOverride(item, cfg.testApproverOverride)
+  })
   lastSyncError = null
   return result
 }
@@ -234,6 +243,9 @@ app.get('/api/health', async (req, res) => {
       validationProxyEnabled: Boolean(cfg.k3InternalServerUrl),
       entryPathPrefix: cfg.k3PublicPathPrefix,
       messageTokenTtlSeconds: cfg.messageTokenTtlSeconds,
+      testApproverOverride: cfg.testApproverOverride
+        ? { id: cfg.testApproverOverride.id, name: cfg.testApproverOverride.name, since: cfg.testApproverOverride.since, objectTypes: cfg.testApproverOverride.objectTypes }
+        : null,
       lastSyncError
     })
   } catch (err) {
@@ -490,6 +502,7 @@ app.use(async (req, res, next) => {
       let targetAssignId = result.pkId
       let fresh = await fetchPendingByAssignId({ webApi, assignId: targetAssignId })
         .catch(err => { console.error('[entry] 回源待办失败', err.message); return null })
+      if (fresh) fresh = applyTestApproverOverride(fresh, cfg.testApproverOverride) || fresh
       if (!fresh) {
         // pkId 可能是流程实例 ID（FPROCINSTID）：WF_MyProcInst → 单据编号 → 待办/已办任务
         const resolved = await resolveAssignByProcInstId({ webApi, procInstId: result.pkId })
@@ -502,6 +515,7 @@ app.use(async (req, res, next) => {
           targetAssignId = resolved.assignId
           fresh = await fetchPendingByAssignId({ webApi, assignId: targetAssignId })
             .catch(err => { console.error('[entry] 回源待办失败', err.message); return null })
+          if (fresh) fresh = applyTestApproverOverride(fresh, cfg.testApproverOverride) || fresh
         }
       }
       if (fresh) {

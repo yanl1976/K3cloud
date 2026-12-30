@@ -222,3 +222,27 @@ test('令牌已绑定单接收人时不可通过请求体改写身份', async ()
     err => err.code === 'RECEIVER_MISMATCH' && /不可更改/.test(err.message)
   )
 })
+
+test('回写失败时释放本次令牌，允许使用同一链接重试', async () => {
+  const store = createStore()
+  let attempts = 0
+  const writer = {
+    submit: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('下一步处理人为空，请手工指定！')
+      return { status: 'submitted' }
+    }
+  }
+  const token = issue()
+  await assert.rejects(
+    () => submitDecision({ token, actionResult: 'Consent', secret: SECRET, store, writer }),
+    err => err instanceof ApprovalError && err.code === 'WRITE_FAILED' && /下一步处理人为空/.test(err.message)
+  )
+  const failed = store.getDecisions()
+  assert.equal(failed.a1.status, 'failed')
+  assert.deepEqual(failed.__usedTokens || {}, {})
+  const rec = await submitDecision({ token, actionResult: 'Consent', secret: SECRET, store, writer })
+  assert.equal(rec.status, 'submitted')
+  assert.equal(rec.attempt, undefined)
+  assert.equal(attempts, 2)
+})

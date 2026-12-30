@@ -140,6 +140,12 @@ export async function submitDecision({ token, actionResult, disposition, receive
     record.error = String(err.message || err)
     record.finishedAt = new Date().toISOString()
     decisions[decisionKey] = record
+    // 回写失败时释放本次令牌：链接本身未被成功使用，允许用户用同一链接重试
+    if (decisions.__usedTokens?.[jti] === decisionId) {
+      const usedTokens = { ...decisions.__usedTokens }
+      delete usedTokens[jti]
+      decisions.__usedTokens = usedTokens
+    }
     await store.writeDecisions(decisions)
     await store.appendAudit({ event: 'decision_failed', ...record })
     throw new ApprovalError('WRITE_FAILED', `审批结论提交失败：${record.error}`, 502)

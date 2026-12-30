@@ -24,6 +24,34 @@
         { "key": "FApplicantId.FName", "label": "申请人" }
       ],
       "columns": []
+    },
+    "SAL_DELIVERYNOTICE": {
+      "label": "发货通知单",
+      "formId": "SAL_DELIVERYNOTICE",
+      "fieldKeys": [
+        "FID",
+        "FMaterialId.FNumber",
+        "FMaterialId.FName",
+        "FMaterialId.FSpecification",
+        "FQty",
+        "FUnitID.FName",
+        "FDeliveryDate",
+        "FORDERNO",
+        "FORDERSEQ",
+        "FNote"
+      ],
+      "filter": "FID={keyValue}",
+      "summary": [],
+      "columns": [
+        { "key": "FMaterialId.FNumber", "label": "物料编码" },
+        { "key": "FMaterialId.FName", "label": "物料名称" },
+        { "key": "FMaterialId.FSpecification", "label": "规格型号" },
+        { "key": "FQty", "label": "销售数量" },
+        { "key": "FUnitID.FName", "label": "单位" },
+        { "key": "FDeliveryDate", "label": "交货日期" },
+        { "key": "FORDERNO", "label": "源单编号" },
+        { "key": "FNote", "label": "备注" }
+      ]
     }
   }
 }

@@ -225,3 +225,38 @@ test('演示待办（demo=true）在 live 模式下也只生成预览，不向�
   assert.equal(result.preview.loginUser, '演示审批人乙')
   assert.equal(called, false)
 })
+
+test('live Consent 流程：弹窗含下一步处理人列表时也先 SelectRows 再提交带选择项', async () => {
+  const protocol = await loadProtocol(PROTOCOL_FILE)
+  const calls = []
+  const responses = [
+    () => jsonResponse('<html></html>', { cookies: ['ASP.NET_SessionId=asp1; path=/'] }),
+    () => jsonResponse('{"LoginResultType":1,"Message":null}'),
+    () => jsonResponse('{"pageId":"MOB_XWFBillDetail-123","serviceName":"service1400","loadUrl":"Service.aspx?a=1"}'),
+    () => jsonResponse('{}'),
+    () => jsonResponse('[]'),
+    () => jsonResponse('[]'),
+    () => jsonResponse('[{"actionname":"showDynamicForm","params":[{"pageId":"dlg-1","serviceName":"service1400","loadUrl":"Service.aspx?b=1"}]}]'),
+    () => jsonResponse('{}'),
+    () => jsonResponse('{"controls":[{"key":"FHANDLERENTITY","rows":[{"FNAME":"李小宝"}]}]}'),
+    () => jsonResponse('[]'),
+    () => jsonResponse('[]'),
+    () => jsonResponse('[]'),
+    () => jsonResponse('[{"actionname":"invokeMobileClientJsMethod","params":[{"param":{"imgurl":"wf_submitsuccess.png","title":"处理完成"}}]}]')
+  ]
+  const fetchImpl = async (url, opts = {}) => {
+    const idx = calls.length
+    calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null })
+    return responses[idx]()
+  }
+  const writer = new XMobileWriter({ cfg, protocol, fetchImpl })
+  const result = await writer.submit(item, {
+    assignId: '6b33bb45670195', receiverId: '100077', actionResult: 'Consent', disposition: ''
+  })
+  assert.equal(result.status, 'submitted')
+  assert.equal(calls.length, 13)
+  assert.equal(calls[11].body.methodname, 'InvokeControlMethod')
+  assert.equal(calls[11].body.pparams, '{"key":"FHANDLERENTITY","methodname":"SelectRows","args":[[0]]}')
+  assert.equal(calls[12].body.methodname, 'ButtonClick')
+  assert.equal(calls[12].body.pparams, '["Submit",-1,[{"FHANDLERENTITY":{"fieldKey":"Selected","row":0,"selRows":"0","isClientNewRow":false,"clientNewRows":""}},{"Key":"FCOMMENT","Row":-1,"Value":""}]]')
+})

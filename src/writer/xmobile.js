@@ -60,7 +60,12 @@ export class XMobileWriter {
   }
 
   // 回写身份必须是该待办的审批人本人（实测：集成用户「预设用户」看不到别人的待办）
+  // 测试期审批人覆盖：中转展示为测试人（如严浪），回写仍按原待办真实审批人姓名免登签名
   resolveLoginUser(item, record) {
+    const override = item?.testOverride
+    if (override?.actorName) {
+      return { userName: String(override.actorName), receiverId: String(record.receiverId || override.approverId || ''), ambiguous: false }
+    }
     const receiverIds = Array.isArray(item.receiverIds) ? item.receiverIds : []
     const rid = String(record.receiverId || (receiverIds.length === 1 ? receiverIds[0] : '') || '')
     const users = item.receiverUsers || {}
@@ -97,14 +102,17 @@ export class XMobileWriter {
     }
   }
 
-  // 驳回（Reject）弹窗带有「下一步处理人」列表 FHANDLERENTITY（kdmobilelistview），
+  // 审批弹窗带有「下一步处理人」列表 FHANDLERENTITY（kdmobilelistview）时，
   // 2026-12-29 抓包确认：提交 pparams 首项必须给出选中行，否则星空返回
-  // ShowErrMsg「待办任务提交失败：下一步处理人为空，请手工指定！」。同意（Consent）无此项。
-  submitParams(record, { includeHandler = true } = {}) {
+  // ShowErrMsg「待办任务提交失败：下一步处理人为空，请手工指定！」。
+  // 2026-12-30 实测：审核通过（Consent）遇到「下一节点需手工指定处理人」的流程（如发货通知单集团流程）
+  // 同样会带 FHANDLERENTITY 候选项，因此 Consent 与 Reject 均在弹窗含该列表时先选择并携带选择项。
+  submitParams(record, { includeHandler } = {}) {
     const approval = this.protocol?.approval || {}
     const isReject = String(record.actionResult || '') === (this.protocol?.actions?.Reject || 'Reject')
+    const withHandler = includeHandler === undefined ? isReject : Boolean(includeHandler)
     const handlerKey = approval.rejectHandlerKey || 'FHANDLERENTITY'
-    const handler = isReject && includeHandler ? {
+    const handler = withHandler ? {
       [handlerKey]: {
         fieldKey: 'Selected',
         row: approval.rejectHandlerRow ?? 0,
@@ -290,11 +298,10 @@ export class XMobileWriter {
     await call({ ApiName: 'Call', servicename: dialogService, methodname: 'OnMobilePageActive', pageID: dialog.pageId, pparams: '[0,[null],null]' })
     await call({ ApiName: 'Call', servicename: dialogService, methodname: 'AfterMobileClientRequest', pageID: dialog.pageId, pparams: '["loaded",null,[]]' })
 
-    // 驳回弹窗包含「下一步处理人」列表时，先选中首行候选（与原生页面 SelectRows 行为一致）
-    const isReject = String(record.actionResult || '') === (protocol.actions?.Reject || 'Reject')
+    // 审批弹窗包含「下一步处理人」列表时，先选中首行候选（与原生页面 SelectRows 行为一致）
     const handlerKey = protocol.approval.rejectHandlerKey || 'FHANDLERENTITY'
     const dialogHasHandler = String(dialogLoadText || '').includes(handlerKey)
-    if (isReject && dialogHasHandler) {
+    if (dialogHasHandler) {
       const row = protocol.approval.rejectHandlerRow ?? 0
       await call({
         ApiName: 'Call', servicename: dialogService, methodname: 'InvokeControlMethod',
@@ -306,7 +313,7 @@ export class XMobileWriter {
     const submitText = await call({
       ApiName: 'Call', servicename: dialogService, methodname: 'ButtonClick',
       pageID: dialog.pageId,
-      pparams: this.submitParams(record, { includeHandler: !isReject || dialogHasHandler })
+      pparams: this.submitParams(record, { includeHandler: dialogHasHandler })
     })
     if (marker && !submitText.includes(marker)) {
       const showErr = this.extractShowErrMsg(submitText)
