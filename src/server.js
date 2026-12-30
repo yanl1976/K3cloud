@@ -240,12 +240,15 @@ function publicHostnames() {
 }
 
 function requireInternalKey(req, res, next) {
-  // 内部管理接口仅允许内网直连（带公网反代头或 Host 为公网域名的一律拒绝）
+  // 内部管理接口仅允许内网直连（带公网反代头或 Host 为公网域名的一律拒绝），并对所有方法生效
   if (!isInternalRequest(req, { allowed: cfg.internalAllowedCidrs, publicHosts: publicHostnames() })) {
     return res.status(403).json({ error: { code: 'INTERNAL_ONLY', message: '仅允许内网访问' } })
   }
   if (!isInternalKeyValid(req)) {
     return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: '内网密钥无效' } })
+  }
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: { code: 'METHOD_NOT_ALLOWED', message: '仅支持 POST' } })
   }
   next()
 }
@@ -459,7 +462,11 @@ app.post('/api/approval/decision', async (req, res) => {
   }
 })
 
-app.post('/api/internal/issue-token', requireInternalKey, async (req, res) => {
+// 内部接口统一守卫：任意 HTTP 方法先做内网直连与密钥校验，再按方法/路由分发，
+// 避免 GET 等非 POST 请求绕过路由级守卫落入框架默认 404（Cannot GET ...）
+app.use('/api/internal', requireInternalKey)
+
+app.post('/api/internal/issue-token', async (req, res) => {
   const assignId = String(req.body?.assignId || '').trim()
   if (!assignId) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: '缺少 assignId' } })
   const snapshot = await store.readSnapshot()
@@ -476,7 +483,7 @@ app.post('/api/internal/issue-token', requireInternalKey, async (req, res) => {
   res.json({ ok: true, token, url, expiresIn: cfg.tokenTtlSeconds })
 })
 
-app.post('/api/internal/push-messages', requireInternalKey, async (req, res) => {
+app.post('/api/internal/push-messages', async (req, res) => {
   try {
     const yzjCfg = yunzhijiaConfig(process.env)
     const contactClient = yzjCfg.contactToken ? new YunzhijiaClient(yzjCfg) : null
@@ -498,7 +505,7 @@ app.post('/api/internal/push-messages', requireInternalKey, async (req, res) => 
   }
 })
 
-app.post('/api/internal/sync', requireInternalKey, async (req, res) => {
+app.post('/api/internal/sync', async (req, res) => {
   try {
     res.json({ ok: true, ...(await runSync()) })
   } catch (err) {
@@ -646,6 +653,11 @@ if (process.env.DEBUG_UNKNOWN_ROUTES === '1') {
     next()
   })
 }
+
+// 统一 404：不返回框架默认文案（Cannot GET ...），避免暴露路由与方法信息
+app.use((req, res) => {
+  res.status(404).json({ error: { code: 'NOT_FOUND', message: '接口不存在' } })
+})
 
 // 统一错误处理：不向客户端暴露异常堆栈与内部路径（NODE_ENV 未设置时 Express 默认会输出堆栈）
 app.use((err, req, res, next) => {
