@@ -1,63 +1,159 @@
-// 权威映射链路：T_WF_ACTINST/ASSIGN + T_WF_PROCINST + T_WF_PIBIMAP + T_WF_APPROVALASSIGN
-// 口径与 docs/审批中间件-业务单据映射与流程分析.md 2.2/4.1/4.2 节一致
+// 待办/已办/在办映射（SQL 已停用）：
+// - 标准 WebAPI ExecuteBillQuery(WF_AssignmentBill / WF_AssignmentHisBill / WF_AssignmentBillEndHis / WF_MyProcInst)
+// - 纯函数保留原有最小 JSON 契约；xmobile 只读 LoadData 的按钮/轨迹/明细/附件由 xmobile-enrich.js 合并
 
-export const PENDING_SQL = `
-SELECT TOP (@limit)
-  a.FASSIGNID, a.FACTINSTID, a.FPROCINSTID, a.FSENDERID,
-  a.FCREATETIME AS assignCreateTime, a.FCOMPLETEDTIME AS assignCompletedTime,
-  a.FRECEIVERNAMES, a.FATTACHCOUNT,
-  act.FACTIVITYID, act.FSTATUS AS actStatus,
-  al.FACTNAME,
-  p.FPROCDEFID, p.FNUMBER AS procNumber, p.FBILLNO AS procBillNo,
-  p.FSTATUS AS procStatus, p.FORIGINATORID, ui.FNAME AS initiatorName,
-  p.FCREATETIME AS procCreateTime, p.FSUMMARY,
-  m.FOBJECTTYPEID, m.FKEYVALUE,
-  aa.FAPPROVALACTION, aa.FISALLOWFORWARD, aa.FISALLOWBATCHDEAL,
-  aa.FISALLOWADDSIGN, aa.FISALLOWPASSROUND, aa.FREJECTRETURNACT,
-  aa.FISREJECTSTARTNODE, aa.FDEFAULTRESULT, aa.FISLOCKED, aa.FOPERATIONNUMBER,
-  aa.FPOLICYXML,
-  STUFF((SELECT ',' + CAST(r2.FRECEIVERID AS VARCHAR(50))
-         FROM T_WF_RECEIVER r2 WHERE r2.FASSIGNID = a.FASSIGNID
-         FOR XML PATH('')), 1, 1, '') AS receiverIds,
-  STUFF((SELECT '|' + CAST(r2.FRECEIVERID AS VARCHAR(50)) + ':' + ISNULL(u2.FNAME, '')
-         FROM T_WF_RECEIVER r2 LEFT JOIN T_SEC_USER u2 ON u2.FUSERID = r2.FRECEIVERID
-         WHERE r2.FASSIGNID = a.FASSIGNID
-         FOR XML PATH('')), 1, 1, '') AS receiverUsers,
-  STUFF((SELECT '|' + CAST(ai.FRECEIVERID AS VARCHAR(50)) + ':' + ISNULL(CAST(ai.FSTATUS AS VARCHAR(10)), '') + ':' + ISNULL(ai.FACTIONRESULT, '') + ':' + ISNULL(CONVERT(VARCHAR(19), ai.FCOMPLETEDTIME, 120), '')
-         FROM T_WF_APPROVALITEM ai WHERE ai.FAPPROVALASSIGNID = aa.FAPPROVALASSIGNID
-         FOR XML PATH('')), 1, 1, '') AS approvalItems
-FROM T_WF_ASSIGN a
-INNER JOIN T_WF_ACTINST act ON act.FACTINSTID = a.FACTINSTID
-INNER JOIN T_WF_PROCINST p ON p.FPROCINSTID = act.FPROCINSTID
-INNER JOIN T_WF_PIBIMAP m ON m.FPROCINSTID = p.FPROCINSTID
-LEFT JOIN T_WF_ACTINST_L al ON al.FACTINSTID = act.FACTINSTID AND al.FLOCALEID = 2052
-LEFT JOIN T_SEC_USER ui ON ui.FUSERID = p.FORIGINATORID
-LEFT JOIN T_WF_APPROVALASSIGN aa ON aa.FASSIGNID = a.FASSIGNID
-WHERE act.FSTATUS = '2' AND a.FSTATUS = '0' AND p.FSTATUS = '2'
-  AND m.FOBJECTTYPEID IS NOT NULL AND m.FKEYVALUE IS NOT NULL
-ORDER BY a.FCREATETIME DESC
-`
+export const ASSIGN_FORM = 'WF_AssignmentBill'
+export const ASSIGN_HIS_FORM = 'WF_AssignmentHisBill'
+export const ASSIGN_END_HIS_FORM = 'WF_AssignmentBillEndHis'
+export const MY_PROC_FORM = 'WF_MyProcInst'
 
-// 单条待办实时回源：云之家消息即时到达，而快照按 SYNC_INTERVAL_MS 周期同步，
-// 入口未命中快照时必须按 FASSIGNID 直接查一次数据库，避免刚发起的单据在同步间隔内被误判“已处理”。
-export const PENDING_BY_ASSIGN_SQL = PENDING_SQL
-  .replace('SELECT TOP (@limit)', 'SELECT TOP (1)')
-  .replace('ORDER BY a.FCREATETIME DESC', '  AND a.FASSIGNID = @assignId\nORDER BY a.FCREATETIME DESC')
+// 字段均经 2026-12-30 只读 ExecuteBillQuery 实测有效（见 docs 6.18 节）
+export const ASSIGN_FIELDS = [
+  'FASSIGNID', 'FReceiverId', 'FReceiverId.FName', 'FStatus', 'FObjectTypeId',
+  'FBillNumber', 'FKeyValue', 'FTitle', 'FContent', 'FCreateTime', 'FSenderId.FName',
+  'FPreResultName', 'FPreDisposition', 'FProcDefId.FDisplayName', 'FActName',
+  'FActivityName', 'FTmpId.FName', 'FSummary', 'FIsLocked'
+]
 
-// 已处理待办：按 FASSIGNID 查询任务本身（含已完成状态），用于或签/会签他人已处理后
-// 第二人仍能只读打开单据，页面底部按钮显示「已审核」而非报“已处理”。
-export const ASSIGN_BY_ASSIGN_SQL = PENDING_SQL
-  .replace('SELECT TOP (@limit)', 'SELECT TOP (1)')
-  .replace(
-    '  aa.FPOLICYXML,',
-    '  aa.FPOLICYXML, a.FSTATUS AS assignStatus, aa.FRESULT AS approvalResult,'
-  )
-  .replace(
-    "WHERE act.FSTATUS = '2' AND a.FSTATUS = '0' AND p.FSTATUS = '2'\n  AND m.FOBJECTTYPEID IS NOT NULL AND m.FKEYVALUE IS NOT NULL\nORDER BY a.FCREATETIME DESC",
-    'WHERE a.FASSIGNID = @assignId\n  AND m.FOBJECTTYPEID IS NOT NULL AND m.FKEYVALUE IS NOT NULL\nORDER BY a.FCREATETIME DESC'
-  )
+export const ASSIGN_HIS_FIELDS = [
+  'FASSIGNID', 'FReceiverId', 'FReceiverId.FName', 'FStatus', 'FBillNo', 'FObjectTypeId',
+  'FCompletedTime', 'FCreateTime', 'FPreResultName', 'FPreDisposition', 'FTitle',
+  'FContent', 'FSenderId.FName', 'FIsLocked', 'FProcDefId'
+]
+
+export const MY_PROC_FIELDS = [
+  'FPROCINSTID', 'FNUMBER', 'FBILLNUMBER', 'FOBJECTTYPEID', 'FSTATUS', 'FORIGINATORID',
+  'FOriginatorId.FName', 'FProcDefId.FDisplayName', 'FSUMMARY', 'FTITLE'
+]
 
 const ACTION_IDS = new Set(['Consent', 'Reject'])
+
+function escapeFilterValue(value) {
+  return String(value ?? '').replace(/'/g, "''")
+}
+
+// ExecuteBillQuery 返回按 FieldKeys 顺序的值数组，转为对象行
+export function toObjectRows(rows, fields) {
+  const keys = (Array.isArray(fields) ? fields : String(fields || '').split(',')).map(s => String(s).trim()).filter(Boolean)
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    if (!Array.isArray(row)) return row && typeof row === 'object' ? row : {}
+    const out = {}
+    keys.forEach((key, idx) => { out[key] = row[idx] })
+    return out
+  })
+}
+
+export function groupByAssignId(rows = []) {
+  const map = new Map()
+  for (const row of rows) {
+    const id = String(row?.FASSIGNID || '').trim()
+    if (!id) continue
+    if (!map.has(id)) map.set(id, [])
+    map.get(id).push(row)
+  }
+  return map
+}
+
+function collectReceivers(rows = []) {
+  const receiverIds = []
+  const receiverUsers = {}
+  for (const row of rows) {
+    const id = String(row.FReceiverId ?? '').trim()
+    if (!id) continue
+    if (!receiverIds.includes(id)) receiverIds.push(id)
+    const name = String(row['FReceiverId.FName'] ?? '').trim()
+    if (name && !receiverUsers[id]) receiverUsers[id] = name
+  }
+  return { receiverIds, receiverUsers }
+}
+
+// 将 WF_AssignmentBill 同一 FASSIGNID 的多行（多接收人各一行）聚合为内部行
+export function buildPendingRow(rows = []) {
+  if (!Array.isArray(rows) || !rows.length) return null
+  const first = rows[0]
+  const { receiverIds, receiverUsers } = collectReceivers(rows)
+  const factName = String(first.FActName || first.FActivityName || '').trim()
+  const procDefName = String(first['FProcDefId.FDisplayName'] || first['FTmpId.FName'] || '').trim()
+  const billNo = String(first.FBillNumber || first.FKeyValue || '').trim()
+  const summary = String(first.FSummary || first.FTitle || first.FContent || '').trim()
+  return {
+    FASSIGNID: String(first.FASSIGNID || ''),
+    FPROCINSTID: '',
+    FACTINSTID: '',
+    FPROCDEFID: String(first.FProcDefId || ''),
+    procNumber: '',
+    procBillNo: billNo,
+    FOBJECTTYPEID: String(first.FObjectTypeId || ''),
+    FKEYVALUE: String(first.FKeyValue || ''),
+    FACTNAME: factName,
+    procDefName,
+    initiatorName: String(first['FSenderId.FName'] || '').trim(),
+    procCreateTime: first.FCreateTime || '',
+    FRECEIVERNAMES: receiverIds.map(id => receiverUsers[id]).filter(Boolean).join(','),
+    receiverIds: receiverIds.join(','),
+    receiverUsers: receiverIds.map(id => `${id}:${receiverUsers[id] || ''}`).join('|'),
+    approvalItems: '',
+    FPOLICYXML: '',
+    FAPPROVALACTION: '',
+    FISALLOWADDSIGN: 0,
+    FISALLOWFORWARD: 0,
+    FISALLOWBATCHDEAL: 0,
+    FISALLOWPASSROUND: 0,
+    FISREJECTSTARTNODE: 0,
+    FISLOCKED: Number(first.FIsLocked || 0) === 1 || first.FIsLocked === true ? 1 : 0,
+    FDEFAULTRESULT: '',
+    FOPERATIONNUMBER: '',
+    FSUMMARY: summary,
+    content: String(first.FContent || '').trim(),
+    preResultName: String(first.FPreResultName || '').trim(),
+    procInstStatus: 'Running'
+  }
+}
+
+// 将 WF_AssignmentHisBill / WF_AssignmentBillEndHis 同一 FASSIGNID 的行聚合为已处理内部行
+export function buildProcessedRow(rows = []) {
+  if (!Array.isArray(rows) || !rows.length) return null
+  const first = rows[0]
+  const { receiverIds, receiverUsers } = collectReceivers(rows)
+  const resultName = String(first.FPreResultName || '').trim()
+  const completedAt = formatTime(first.FCompletedTime)
+  const billNo = String(first.FBillNo || '').trim()
+  return {
+    FASSIGNID: String(first.FASSIGNID || ''),
+    FPROCINSTID: '',
+    FACTINSTID: '',
+    FPROCDEFID: String(first.FProcDefId || ''),
+    procNumber: '',
+    procBillNo: billNo,
+    FOBJECTTYPEID: String(first.FObjectTypeId || ''),
+    FKEYVALUE: '',
+    FACTNAME: '',
+    initiatorName: String(first['FSenderId.FName'] || '').trim(),
+    procCreateTime: first.FCreateTime || '',
+    FRECEIVERNAMES: receiverIds.map(id => receiverUsers[id]).filter(Boolean).join(','),
+    receiverIds: receiverIds.join(','),
+    receiverUsers: receiverIds.map(id => `${id}:${receiverUsers[id] || ''}`).join('|'),
+    approvalItems: receiverIds.map(id => `${id}:1:${resultName}:${completedAt}`).join('|'),
+    FPOLICYXML: '',
+    FAPPROVALACTION: '',
+    FISALLOWADDSIGN: 0,
+    FISALLOWFORWARD: 0,
+    FISALLOWBATCHDEAL: 0,
+    FISALLOWPASSROUND: 0,
+    FISREJECTSTARTNODE: 0,
+    FISLOCKED: 0,
+    FDEFAULTRESULT: '',
+    FOPERATIONNUMBER: '',
+    FSUMMARY: String(first.FTitle || first.FContent || '').trim(),
+    content: String(first.FContent || '').trim(),
+    assignStatus: '1',
+    approvalResult: resultName,
+    approvalDealTime: completedAt,
+    assignCompletedTime: first.FCompletedTime || '',
+    preDisposition: String(first.FPreDisposition || '').trim(),
+    processedBy: receiverIds.map(id => receiverUsers[id]).filter(Boolean).join('、') || String(first['FReceiverId.FName'] || '')
+  }
+}
 
 export function actionLabel(name) {
   const s = String(name || '')
@@ -177,33 +273,47 @@ export function buildReceiverStates({ receiverIds = [], receiverUsers = {}, appr
   })
 }
 
-// 当前可操作身份：单接收人=本人；或签=全部；并行会签=非完成/跳过项（无审批项时回退全部）；串行会签=仅当前激活项
+// 当前可操作身份：单接收人/或签=未完成项；串行会签=仅当前激活项；并行会签=非完成/跳过项
 export function eligibleReceiverIds(states = [], mode = 'single') {
   const list = Array.isArray(states) ? states : []
   if (!list.length) return []
-  if (mode === 'single' || mode === 'or') return list.map(s => s.receiverId)
+  const notFinished = s => s.state !== 'done' && s.state !== 'skipped'
+  if (mode === 'single' || mode === 'or') return list.filter(s => notFinished(s) && s.state !== 'waiting').map(s => s.receiverId)
   if (mode === 'countersign_serial') return list.filter(s => s.state === 'active').map(s => s.receiverId)
   if (mode === 'countersign_parallel') {
-    if (list.every(s => !s.itemStatus)) return list.map(s => s.receiverId)
-    return list.filter(s => s.state !== 'done' && s.state !== 'skipped').map(s => s.receiverId)
+    return list.filter(notFinished).map(s => s.receiverId)
   }
   return list.map(s => s.receiverId)
 }
 
 export function toApprovalJson(row) {
-  const buttons = parseApprovalActions(row.FAPPROVALACTION)
-  const receiverIds = String(row.receiverIds || '')
-    .split(',').map(s => s.trim()).filter(Boolean)
-  const receiverUsers = parseReceiverUsers(row.receiverUsers)
-  const approvalMode = parseApprovalMode({ policyXml: row.FPOLICYXML, receiverCount: receiverIds.length })
-  const receiverStates = buildReceiverStates({
-    receiverIds,
-    receiverUsers,
-    approvalItems: parseApprovalItems(row.approvalItems),
-    mode: approvalMode
-  })
+  const buttons = Array.isArray(row.buttons) ? row.buttons : parseApprovalActions(row.FAPPROVALACTION)
+  const receiverIds = (Array.isArray(row.receiverIds) ? row.receiverIds : String(row.receiverIds || '').split(','))
+    .map(s => String(s).trim()).filter(Boolean)
+  const receiverUsers = row.receiverUsers && typeof row.receiverUsers === 'object'
+    ? row.receiverUsers
+    : parseReceiverUsers(row.receiverUsers)
+  const approvalMode = row.approvalMode || parseApprovalMode({ policyXml: row.FPOLICYXML, receiverCount: receiverIds.length })
+  const receiverStates = Array.isArray(row.receiverStates)
+    ? row.receiverStates
+    : buildReceiverStates({
+      receiverIds,
+      receiverUsers,
+      approvalItems: parseApprovalItems(row.approvalItems),
+      mode: approvalMode
+    })
+  const eligible = Array.isArray(row.eligibleReceiverIds)
+    ? row.eligibleReceiverIds
+    : eligibleReceiverIds(receiverStates, approvalMode)
   const billNo = row.procBillNo || row.FKEYVALUE || ''
   const factName = row.FACTNAME || ''
+  const summary = [
+    { label: '单据编号', value: String(billNo) },
+    { label: '流程编号', value: String(row.procNumber || '') },
+    { label: '当前节点', value: factName },
+    { label: '单据摘要', value: String(row.FSUMMARY || '') }
+  ]
+  if (row.procDefName) summary.splice(1, 0, { label: '流程名称', value: String(row.procDefName) })
   return {
     procInstId: String(row.FPROCINSTID || ''),
     assignId: String(row.FASSIGNID || ''),
@@ -222,7 +332,7 @@ export function toApprovalJson(row) {
     receiverUsers,
     approvalMode,
     receiverStates,
-    eligibleReceiverIds: eligibleReceiverIds(receiverStates, approvalMode),
+    eligibleReceiverIds: eligible,
     actionPermissions: {
       allowAddSign: Number(row.FISALLOWADDSIGN || 0) === 1,
       allowForward: Number(row.FISALLOWFORWARD || 0) === 1,
@@ -232,18 +342,15 @@ export function toApprovalJson(row) {
       allowReject: buttons.some(b => b.key === 'Reject')
     },
     buttons,
-    billSummary: [
-      { label: '单据编号', value: String(billNo) },
-      { label: '流程编号', value: String(row.procNumber || '') },
-      { label: '当前节点', value: factName },
-      { label: '单据摘要', value: String(row.FSUMMARY || '') }
-    ],
-    billEntries: { columns: [], rows: [] },
-    attachments: [],
-    trace: [],
+    billSummary: summary,
+    billEntries: row.billEntries || { columns: [], rows: [] },
+    attachments: Array.isArray(row.attachments) ? row.attachments : [],
+    trace: Array.isArray(row.trace) ? row.trace : [],
     defaultResult: String(row.FDEFAULTRESULT || ''),
     operationNumber: String(row.FOPERATIONNUMBER || ''),
-    locked: Number(row.FISLOCKED || 0) === 1
+    locked: Number(row.FISLOCKED || 0) === 1,
+    preResultName: String(row.preResultName || ''),
+    procInstStatus: String(row.procInstStatus || '')
   }
 }
 
@@ -253,11 +360,23 @@ function formatTime(v) {
   return String(v).replace('T', ' ').slice(0, 19)
 }
 
-export async function syncPending({ dbQuery, store, limit = 2000 }) {
-  const rows = await dbQuery(PENDING_SQL, { limit: Number(limit) || 2000 })
+async function queryFormObjects(webApi, formId, fields, options = {}) {
+  const rows = await webApi.queryAll(formId, fields, options)
+  return toObjectRows(rows, fields)
+}
+
+// 全量同步在审待办：分页拉取 WF_AssignmentBill(FStatus=0)，按 FASSIGNID 聚合多接收人行
+export async function syncPending({ webApi, store, limit = 2000, pageSize = 2000 } = {}) {
+  if (!webApi || typeof webApi.queryAll !== 'function') throw new Error('syncPending 缺少标准 WebAPI 客户端')
+  const rows = await queryFormObjects(webApi, ASSIGN_FORM, ASSIGN_FIELDS, {
+    filter: 'FStatus=0',
+    orderBy: 'FCreateTime DESC',
+    limit: Number(limit) || 2000,
+    pageSize: Number(pageSize) || 2000
+  })
   const items = {}
-  for (const row of rows) {
-    const item = toApprovalJson(row)
+  for (const [assignId, group] of groupByAssignId(rows)) {
+    const item = toApprovalJson(buildPendingRow(group))
     if (item.assignId) items[item.assignId] = item
   }
   // 演示/测试待办（demo=true）不来自星空，全量同步时保留，避免被覆盖丢弃
@@ -275,20 +394,28 @@ export async function syncPending({ dbQuery, store, limit = 2000 }) {
   return { total: rows.length, unique: Object.keys(items).length }
 }
 
-export async function fetchPendingByAssignId({ dbQuery, assignId }) {
+// 单条待办实时回源：WF_AssignmentBill 按 FASSIGNID + FStatus=0 精确查询
+export async function fetchPendingByAssignId({ webApi, assignId } = {}) {
   const id = String(assignId || '').trim()
-  if (!id) return null
-  const rows = await dbQuery(PENDING_BY_ASSIGN_SQL, { assignId: id })
-  if (!Array.isArray(rows) || rows.length === 0) return null
-  const item = toApprovalJson(rows[0])
+  if (!id || !webApi) return null
+  const rows = await queryFormObjects(webApi, ASSIGN_FORM, ASSIGN_FIELDS, {
+    filter: `FASSIGNID='${escapeFilterValue(id)}' AND FStatus=0`,
+    orderBy: 'FCreateTime DESC',
+    limit: 100,
+    pageSize: 100
+  })
+  const group = groupByAssignId(rows).get(id)
+  if (!group) return null
+  const item = toApprovalJson(buildPendingRow(group))
   return item.assignId ? item : null
 }
 
 export function processedResultLabel(result) {
-  const r = String(result || '')
-  if (r === 'Consent') return '已审核'
-  if (r === 'Reject') return '已驳回'
-  if (r === 'Cancel') return '已终止'
+  const r = String(result || '').trim()
+  if (r === 'Consent' || r === '审核通过') return '已审核'
+  if (r === 'Reject' || r === '驳回重审') return '已驳回'
+  if (r === 'Cancel' || r === '终止流程') return '已终止'
+  if (r === '重新提交' || r === 'Submit') return '已重新提交'
   return '已处理'
 }
 
@@ -312,15 +439,54 @@ export function toProcessedApproval(row) {
     processed: true,
     processedResult: result,
     processedLabel: processedResultLabel(result),
-    processedBy: actedStates.map(s => s.name || s.receiverId).join('、'),
+    processedBy: row.processedBy || actedStates.map(s => s.name || s.receiverId).join('、'),
     processedAt: formatTime(row.assignCompletedTime || row.approvalDealTime)
   }
 }
 
-export async function fetchAssignByAssignId({ dbQuery, assignId }) {
+// 已处理任务回源：先查已办 WF_AssignmentHisBill，再查归档 WF_AssignmentBillEndHis
+export async function fetchAssignByAssignId({ webApi, assignId } = {}) {
   const id = String(assignId || '').trim()
-  if (!id) return null
-  const rows = await dbQuery(ASSIGN_BY_ASSIGN_SQL, { assignId: id })
-  if (!Array.isArray(rows) || rows.length === 0) return null
-  return toProcessedApproval(rows[0])
+  if (!id || !webApi) return null
+  for (const formId of [ASSIGN_HIS_FORM, ASSIGN_END_HIS_FORM]) {
+    const rows = await queryFormObjects(webApi, formId, ASSIGN_HIS_FIELDS, {
+      filter: `FASSIGNID='${escapeFilterValue(id)}'`,
+      orderBy: 'FCompletedTime DESC',
+      limit: 100,
+      pageSize: 100
+    })
+    const group = groupByAssignId(rows).get(id)
+    if (!group) continue
+    const processed = toProcessedApproval(buildProcessedRow(group))
+    if (processed) return processed
+  }
+  return null
+}
+
+// 入口 pkId=FPROCINSTID 兜底：WF_MyProcInst → 单据类型+单据编号 → 在审/已办任务
+export async function resolveAssignByProcInstId({ webApi, procInstId } = {}) {
+  const id = String(procInstId || '').trim()
+  if (!id || !webApi) return { assignId: '', ambiguous: false }
+  const procRows = await queryFormObjects(webApi, MY_PROC_FORM, MY_PROC_FIELDS, {
+    filter: `FPROCINSTID='${escapeFilterValue(id)}'`,
+    limit: 5,
+    pageSize: 5
+  })
+  if (!procRows.length) return { assignId: '', ambiguous: false }
+  const objectTypeId = String(procRows[0].FOBJECTTYPEID || '').trim()
+  const billNo = String(procRows[0].FBILLNUMBER || '').trim()
+  if (!billNo) return { assignId: '', ambiguous: false }
+  const candidates = [
+    { formId: ASSIGN_FORM, fields: ASSIGN_FIELDS, billField: 'FBillNumber', extra: ' AND FStatus=0' },
+    { formId: ASSIGN_HIS_FORM, fields: ASSIGN_HIS_FIELDS, billField: 'FBillNo', extra: '' },
+    { formId: ASSIGN_END_HIS_FORM, fields: ASSIGN_HIS_FIELDS, billField: 'FBillNo', extra: '' }
+  ]
+  for (const c of candidates) {
+    const filter = `${objectTypeId ? `FObjectTypeId='${escapeFilterValue(objectTypeId)}' AND ` : ''}${c.billField}='${escapeFilterValue(billNo)}'${c.extra}`
+    const rows = await queryFormObjects(webApi, c.formId, c.fields, { filter, limit: 100, pageSize: 100 })
+    const ids = [...new Set(rows.map(r => String(r.FASSIGNID || '').trim()).filter(Boolean))]
+    if (ids.length === 1) return { assignId: ids[0], ambiguous: false }
+    if (ids.length > 1) return { assignId: '', ambiguous: true, assignIds: ids }
+  }
+  return { assignId: '', ambiguous: false }
 }

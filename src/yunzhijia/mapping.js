@@ -1,20 +1,9 @@
-// 星空 FUSERID → 云之家人员标识映射（只读查询）
-// 主源：T_BAS_YUNZHIJIALOGRECEIVER（实测 88 组 FUSERID↔FOPENID，覆盖在审待办接收人 44/50）
-// 兜底：T_SEC_THIRDUSERMAP（测试库仅 1 条样本，含 FEID/FUSERNAMECN）
-// 实证：T_BAS_YUNZHIJIALOG.FMSGINFO.Users 为 24 位十六进制串，与 FOPENID 同格式；FEID 为数字型 EID。
+// 星空 FUSERID → 云之家人员标识映射（SQL 已停用）
+// 来源：本地映射文件 data/identity-map.json（身份识别学习 + 可选一次性导出），
+// 可选通过云之家通讯录接口（需具备通讯录权限的凭据）按姓名补全。
+import { loadIdentityMapFile } from '../identity.js'
 
-export const USER_MAP_SQL = `
-SELECT FUSERID, FOPENID
-FROM T_BAS_YUNZHIJIALOGRECEIVER
-WHERE FOPENID IS NOT NULL AND FOPENID <> 'PUSH_ALL_USERS'
-`
-
-export const FALLBACK_USER_MAP_SQL = `
-SELECT TOP 50000
-  FUSERID, FEID, FOPENID, FUSERNAMECN, FMOBILENUMBER
-FROM T_SEC_THIRDUSERMAP
-`
-
+// 兼容旧的行数据构建（FUSERID/FEID/FOPENID/FUSERNAMECN）
 export function buildUserMap(rows = [], source = '') {
   const map = new Map()
   for (const row of rows) {
@@ -39,12 +28,57 @@ export function buildUserMap(rows = [], source = '') {
   return map
 }
 
-export async function loadUserMap(dbQuery) {
-  if (typeof dbQuery !== 'function') return new Map()
-  const map = buildUserMap(await dbQuery(USER_MAP_SQL), 'T_BAS_YUNZHIJIALOGRECEIVER')
-  const fallback = buildUserMap(await dbQuery(FALLBACK_USER_MAP_SQL), 'T_SEC_THIRDUSERMAP')
-  for (const [userId, entry] of fallback) {
-    if (!map.has(userId)) map.set(userId, entry)
+export function buildUserMapFromIdentityIndex(index = new Map()) {
+  const map = new Map()
+  for (const [openId, entry] of index || []) {
+    const userId = String(entry?.userId ?? '').trim()
+    if (!userId || userId === '0' || !openId) continue
+    if (!map.has(userId)) {
+      map.set(userId, {
+        userId,
+        yzjId: String(openId),
+        openId: String(openId),
+        eid: '',
+        name: String(entry?.name ?? '').trim(),
+        mobile: '',
+        source: 'identity-map'
+      })
+    }
+  }
+  return map
+}
+
+export async function loadUserMap({ file, apiClient, receivers = [] } = {}) {
+  const index = file ? await loadIdentityMapFile(file) : new Map()
+  const map = buildUserMapFromIdentityIndex(index)
+  // 可选：云之家通讯录接口按姓名补全（需配置有通讯录权限的凭据；失败不影响本地映射）
+  if (apiClient && typeof apiClient.searchUser === 'function' && receivers.length) {
+    for (const receiver of receivers) {
+      const receiverId = String(receiver?.receiverId || '').trim()
+      const name = String(receiver?.name || '').trim()
+      if (!receiverId || !name || map.has(receiverId)) continue
+      try {
+        const users = await apiClient.searchUser(name)
+        const list = Array.isArray(users) ? users : []
+        const exact = list.filter(u => String(u?.name || u?.username || '').trim() === name)
+        const picked = exact.length === 1 ? exact[0] : (list.length === 1 ? list[0] : null)
+        const openId = String(picked?.openid || picked?.openId || '').trim()
+        if (openId) {
+          map.set(receiverId, {
+            userId: receiverId,
+            yzjId: openId,
+            openId,
+            eid: String(picked?.eid || ''),
+            name,
+            mobile: String(picked?.mobile || picked?.phone || ''),
+            source: 'yunzhijia-contact-api'
+          })
+        }
+      } catch (err) {
+        console.error('[yunzhijia] 通讯录接口补全人员映射失败:', err.message)
+        break
+      }
+    }
   }
   return map
 }

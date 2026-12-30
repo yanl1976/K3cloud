@@ -11,6 +11,8 @@ export function yunzhijiaConfig(env = process.env) {
     eid: String(env.YUNZHIJIA_EID || env.YUNZHIJIA_ECP_ID || ''),
     messagePath: String(env.YUNZHIJIA_MESSAGE_PATH || ''),
     messageScope: String(env.YUNZHIJIA_MESSAGE_SCOPE || 'team'),
+    contactToken: String(env.YUNZHIJIA_CONTACT_TOKEN || ''),
+    contactScope: String(env.YUNZHIJIA_CONTACT_SCOPE || 'contact'),
     timeoutMs: Number(env.YUNZHIJIA_HTTP_TIMEOUT_MS || 15000)
   }
 }
@@ -23,6 +25,8 @@ export class YunzhijiaClient {
     this.eid = String(options.eid || '')
     this.messagePath = String(options.messagePath || '')
     this.messageScope = String(options.messageScope || 'team')
+    this.contactToken = String(options.contactToken || '')
+    this.contactScope = String(options.contactScope || 'contact')
     this.timeoutMs = Number(options.timeoutMs || 15000)
     this.fetchImpl = options.fetchImpl || fetch
     this.now = options.now || (() => Date.now())
@@ -87,6 +91,48 @@ export class YunzhijiaClient {
     const expireIn = Number(out.data?.data?.expireIn || out.data?.expireIn || 7200)
     this.tokenCache.set(scope, { token, expireAt: this.yzjNow() + expireIn * 1000 })
     return token
+  }
+
+  // 通讯录人员查询（需云之家应用具备通讯录权限：优先用 YUNZHIJIA_CONTACT_TOKEN，否则按 contact scope 取 token）
+  async getContactToken() {
+    if (this.contactToken) return this.contactToken
+    return this.getToken(this.contactScope)
+  }
+
+  async postContact(pathName, body) {
+    const token = await this.getContactToken()
+    const url = `${this.apiBase}${pathName.startsWith('/') ? pathName : `/${pathName}`}`
+    const res = await this.fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(this.timeoutMs)
+    })
+    const text = await res.text()
+    let data
+    try { data = JSON.parse(text) } catch { data = { raw: text.slice(0, 300) } }
+    const code = data?.errorCode ?? data?.errcode
+    if (!res.ok || (code !== undefined && Number(code) !== 0)) {
+      throw new Error(`云之家通讯录接口失败(${code ?? res.status}): ${JSON.stringify(data).slice(0, 300)}`)
+    }
+    return data?.data ?? data
+  }
+
+  async searchUser(keyword) {
+    const data = await this.postContact('/gateway/openorg/contacts/searchUser', { keyword: String(keyword || '') })
+    if (Array.isArray(data)) return data
+    if (Array.isArray(data?.users)) return data.users
+    if (Array.isArray(data?.list)) return data.list
+    if (Array.isArray(data?.persons)) return data.persons
+    return []
+  }
+
+  async getPersonInfos(openIds = []) {
+    const data = await this.postContact('/gateway/openimport/contacts/getPersonInfos', { openIds })
+    if (Array.isArray(data)) return data
+    if (Array.isArray(data?.persons)) return data.persons
+    if (Array.isArray(data?.list)) return data.list
+    return []
   }
 
   async sendMessage(payload) {

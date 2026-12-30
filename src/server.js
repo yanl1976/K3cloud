@@ -3,22 +3,28 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import express from 'express'
 import { loadConfig, ROOT_DIR } from './config.js'
-import { query, closePool } from './db.js'
 import { LocalStore } from './store.js'
-import { syncPending, fetchPendingByAssignId, fetchAssignByAssignId, isResubmitOnly } from './mapper.js'
+import { syncPending, fetchPendingByAssignId, fetchAssignByAssignId, resolveAssignByProcInstId, isResubmitOnly } from './mapper.js'
 import { issueToken, verifyToken } from './token.js'
 import { submitDecision, ApprovalError } from './approval.js'
 import { createWriter } from './writer/xmobile.js'
 import { pushMessages, DEFAULT_MESSAGE_TOKEN_TTL_SECONDS } from './yunzhijia/messenger.js'
+import { YunzhijiaClient, yunzhijiaConfig } from './yunzhijia/client.js'
 import { resolveEntry, resolveBridgePage, BRIDGE_TOKEN_PARAM } from './entry.js'
 import { matchValidationPath, proxyValidationRequest } from './validation-proxy.js'
 import { loadBillDetailMap, loadBillDetail } from './bill-detail.js'
-import { createIdentityResolver } from './identity.js'
+import { createFileIdentityStore, createIdentityResolver } from './identity.js'
+import { createK3WebApi } from './k3webapi.js'
+import { loadXmobileDetail } from './xmobile-reader.js'
+import { applyXmobileToItem } from './xmobile-enrich.js'
+import { AttachmentError, downloadAttachmentForItem } from './attachments.js'
 
 const cfg = loadConfig()
 const store = new LocalStore(cfg.dataDir)
+const webApi = createK3WebApi(cfg)
 const writer = await createWriter(cfg)
-const identityResolver = createIdentityResolver({ dbQuery: query })
+const identityStore = createFileIdentityStore(cfg.identityMapFile)
+const identityResolver = createIdentityResolver({ loadIndex: identityStore.loadIndex, learn: identityStore.learn })
 const billDetailMap = await loadBillDetailMap(path.join(ROOT_DIR, 'config', 'bill-detail-map.json'))
 const app = express()
 
@@ -65,53 +71,97 @@ app.use((req, res, next) => {
   next()
 })
 
-function withDetail(approval, detail) {
-  if (!detail) return approval
-  const summary = [...(approval.billSummary || [])]
-  const seen = new Set(summary.map(row => row.label))
-  for (const row of detail.summary || []) {
-    if (!row.value || seen.has(row.label)) continue
-    seen.add(row.label)
-    summary.push(row)
-  }
-  const hasEntries = detail.entries?.columns?.length && detail.entries?.rows?.length
-  return {
-    ...approval,
-    billSummary: summary,
-    billEntries: hasEntries ? detail.entries : approval.billEntries
-  }
-}
-
-function publicApproval(item, detail = null) {
+function publicApproval(item) {
   const { receiverIds, operationNumber, locked, defaultResult, demo, ...rest } = item
   // 已处理待办（或签他人已审/会签全部完成/任务已完成）：只读打开单据，底部按钮显示“已审核/已驳回”
   if (item.processed) {
-    const processed = {
+    return {
       ...rest,
       buttons: [],
       processed: true,
       processedLabel: item.processedLabel || '已处理'
     }
-    return withDetail(processed, detail)
   }
   // 驳回退回开始节点后的「重新提交」任务：中转不展示审批页，前端自动关闭退出
   if (isResubmitOnly(item)) return { ...rest, buttons: [], exitOnly: true }
-  return withDetail(rest, detail)
+  return rest
 }
 
-async function billDetailFor(item) {
-  if (!billDetailMap) return null
-  try {
-    return await loadBillDetail({
-      dbQuery: query,
-      map: billDetailMap,
-      objectTypeId: item.objectTypeId,
-      keyValue: item.keyValue
-    })
-  } catch (err) {
-    console.error('[bill-detail] 查询明细失败:', err.message)
-    return null
+// xmobile 只读加载短 TTL 缓存：页面渲染/身份识别/提交前回源会多次读取同一 assignId
+const xmobileCache = new Map()
+function loadXmobileCached(assignId, username) {
+  const key = `${assignId}\u0000${username || ''}`
+  const now = Date.now()
+  const hit = xmobileCache.get(key)
+  if (hit && hit.expiresAt > now) return hit.promise
+  const promise = loadXmobileDetail({ cfg, assignId, username }).then(
+    detail => ({ ok: true, detail }),
+    err => ({ ok: false, error: String(err.message || err) })
+  )
+  const entry = { promise, expiresAt: now + cfg.xmobileCacheTtlMs }
+  xmobileCache.set(key, entry)
+  promise.then(res => { if (!res.ok) entry.expiresAt = Date.now() + Math.min(3000, cfg.xmobileCacheTtlMs) })
+  if (xmobileCache.size > 500) {
+    for (const [k, v] of xmobileCache) if (v.expiresAt <= now) xmobileCache.delete(k)
+    while (xmobileCache.size > 500) xmobileCache.delete(xmobileCache.keys().next().value)
   }
+  return promise
+}
+
+function clearXmobileCache(assignId) {
+  const prefix = `${assignId}\u0000`
+  for (const key of xmobileCache.keys()) {
+    if (key.startsWith(prefix)) xmobileCache.delete(key)
+  }
+}
+
+// 用 xmobile 只读 LoadData 补齐单据头/明细/附件/轨迹/按钮/逐人状态；配置了标准 WebAPI 明细覆盖的类型再查询覆盖
+async function enrichItem(item) {
+  if (!item || item.demo === true) return item
+  const receivers = (Array.isArray(item.receiverIds) ? item.receiverIds : [])
+    .map(id => ({ receiverId: String(id), name: String(item.receiverUsers?.[id] || '') }))
+  let userDetails = []
+  if (!item.processed) {
+    userDetails = await Promise.all(
+      receivers.filter(r => r.name).map(r =>
+        loadXmobileCached(item.assignId, r.name).then(res => ({ receiverId: r.receiverId, username: r.name, ...res }))
+      )
+    )
+  }
+  let integration = null
+  if (item.processed || !userDetails.some(d => d.ok)) {
+    integration = await loadXmobileCached(item.assignId, cfg.k3.username)
+  }
+  let enriched = applyXmobileToItem(item, userDetails, integration)
+  if (billDetailMap && billDetailMap.types?.[item.objectTypeId]) {
+    try {
+      const override = await loadBillDetail({
+        webApi,
+        map: billDetailMap,
+        objectTypeId: item.objectTypeId,
+        keyValue: item.keyValue,
+        billNo: item.billNo
+      })
+      if (override) {
+        const summary = [...(enriched.billSummary || [])]
+        const seen = new Set(summary.map(row => row.label))
+        for (const row of override.summary || []) {
+          if (!row.value || seen.has(row.label)) continue
+          seen.add(row.label)
+          summary.push(row)
+        }
+        const hasEntries = override.entries?.columns?.length && override.entries?.rows?.length
+        enriched = {
+          ...enriched,
+          billSummary: summary,
+          billEntries: hasEntries ? override.entries : enriched.billEntries
+        }
+      }
+    } catch (err) {
+      console.error('[bill-detail] WebAPI 明细覆盖查询失败:', err.message)
+    }
+  }
+  return enriched
 }
 
 // 页面打开/提交前按 FASSIGNID 实时回源：或签他人已抢先审批、会签下一人激活、任务已完成时，
@@ -126,19 +176,21 @@ async function loadApprovalItem(assignId) {
   if (cached?.demo === true) return cached
   let fresh
   try {
-    fresh = await fetchPendingByAssignId({ dbQuery: query, assignId: id })
+    fresh = await fetchPendingByAssignId({ webApi, assignId: id })
   } catch (err) {
     console.error('[refresh] 回源待办失败:', err.message)
-    return cached || null
+    return cached ? await enrichItem(cached) : null
   }
   if (fresh) {
-    await store.replaceSnapshotItem(fresh).catch(err => console.error('[refresh] 替换快照失败:', err.message))
-    return fresh
+    const enriched = await enrichItem(fresh)
+    await store.replaceSnapshotItem(enriched).catch(err => console.error('[refresh] 替换快照失败:', err.message))
+    return enriched
   }
   await store.removeSnapshotItem(id).catch(err => console.error('[refresh] 移除快照失败:', err.message))
   try {
-    const handled = await fetchAssignByAssignId({ dbQuery: query, assignId: id })
-    return handled || null
+    const handled = await fetchAssignByAssignId({ webApi, assignId: id })
+    if (!handled) return null
+    return await enrichItem(handled)
   } catch (err) {
     console.error('[refresh] 查询已处理待办失败:', err.message)
     return null
@@ -162,7 +214,7 @@ function requireInternalKey(req, res, next) {
 
 let lastSyncError = null
 async function runSync() {
-  const result = await syncPending({ dbQuery: query, store, limit: cfg.syncLimit })
+  const result = await syncPending({ webApi, store, limit: cfg.syncLimit, pageSize: cfg.k3WebApiPageSize })
   lastSyncError = null
   return result
 }
@@ -175,6 +227,8 @@ app.get('/api/health', async (req, res) => {
       snapshotAt: snapshot.snapshotAt,
       pendingCount: Object.keys(snapshot.items || {}).length,
       writeMode: cfg.writeMode,
+      sqlEnabled: false,
+      webApiConfigured: Boolean(cfg.k3.serverUrl && cfg.k3.acctId && cfg.k3.appId && cfg.k3.appSecret),
       protocolConfirmed: Boolean(writer.protocol),
       publicBaseUrlConfigured: Boolean(cfg.publicBaseUrl),
       validationProxyEnabled: Boolean(cfg.k3InternalServerUrl),
@@ -207,9 +261,7 @@ function publicPathPrefix() {
 async function renderApprovalPage(res, { token, item, payload }) {
   const html = await fs.readFile(path.join(ROOT_DIR, 'public', 'index.html'), 'utf8')
   const assetPrefix = publicPathPrefix()
-  const exitOnly = !item.processed && isResubmitOnly(item)
-  const detail = exitOnly ? null : await billDetailFor(item)
-  const data = JSON.stringify({ token, approval: publicApproval(item, detail), apiBase: assetPrefix })
+  const data = JSON.stringify({ token, approval: publicApproval(item), apiBase: assetPrefix })
     .replace(/</g, '\\u003c')
   await store.appendAudit({
     event: 'message_opened',
@@ -219,7 +271,7 @@ async function renderApprovalPage(res, { token, item, payload }) {
     processed: Boolean(item.processed)
   }).catch(err => console.error('[audit]', err.message))
   // 允许加载云之家官方 JS 桥 qing.js（静态脚本域 static.yunzhijia.com）用于原生关闭当前 WebView
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://static.yunzhijia.com; connect-src 'self' https://static.yunzhijia.com https://www.yunzhijia.com; frame-src 'self' xuntong: cloudhub: https://static.yunzhijia.com https://www.yunzhijia.com; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors *")
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://static.yunzhijia.com; connect-src 'self' https://static.yunzhijia.com https://www.yunzhijia.com; frame-src 'self' xuntong: cloudhub: https://static.yunzhijia.com https://www.yunzhijia.com; img-src 'self' data: blob:; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors *")
   const rendered = html.replace('__APPROVAL_JSON__', data).split('__ASSET_PREFIX__').join(assetPrefix)
   res.type('text/html; charset=utf-8').send(rendered)
 }
@@ -243,8 +295,43 @@ app.get('/api/approval/:token', async (req, res) => {
   if (!v.ok) return res.status(401).json({ error: { code: 'TOKEN_INVALID', message: '审批链接无效或已过期' } })
   const item = await loadApprovalItem(v.payload.assignId)
   if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '该待办已处理或已完成' } })
-  const detail = !item.processed && isResubmitOnly(item) ? null : await billDetailFor(item)
-  res.json({ token: req.params.token, approval: publicApproval(item, detail) })
+  res.json({ token: req.params.token, approval: publicApproval(item) })
+})
+
+// 附件白名单下载：验签 → 按待办单据校验 BOS_Attachment(FID) 归属 → 标准分块下载/原生回退
+app.get('/api/approval/:token/attachment/:attId', async (req, res) => {
+  let assignId = ''
+  const attId = String(req.params.attId || '').trim()
+  try {
+    const v = verifyToken(req.params.token, cfg.tokenSecret)
+    if (!v.ok) return res.status(401).json({ error: { code: 'TOKEN_INVALID', message: '审批链接无效或已过期' } })
+    assignId = v.payload.assignId
+    const item = await loadApprovalItem(assignId)
+    if (!item) return res.status(404).json({ error: { code: 'ASSIGN_NOT_FOUND', message: '该待办已处理或已完成' } })
+    const file = await downloadAttachmentForItem({ webApi, cfg, item, attId })
+    await store.appendAudit({
+      event: 'attachment_downloaded',
+      assignId: item.assignId,
+      attId,
+      source: file.source,
+      size: file.buffer.length
+    }).catch(err => console.error('[audit]', err.message))
+    res.setHeader('Content-Type', file.contentType)
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`)
+    res.setHeader('Content-Length', String(file.buffer.length))
+    res.send(file.buffer)
+  } catch (err) {
+    const status = err instanceof AttachmentError ? err.status : 500
+    const code = err instanceof AttachmentError ? err.code : 'ATTACHMENT_ERROR'
+    await store.appendAudit({
+      event: 'attachment_failed',
+      assignId,
+      attId,
+      code,
+      error: String(err.message || err)
+    }).catch(e => console.error('[audit]', e.message))
+    res.status(status).json({ error: { code, message: err.message } })
+  }
 })
 
 // 云之家内嵌页自动识别当前登录用户：前端通过 qing.call('getPersonInfo') 取得用户信息后回传，
@@ -269,7 +356,7 @@ app.post('/api/approval/identity', async (req, res) => {
       reason: result.reason || '',
       eligible: Boolean(result.eligible)
     }).catch(err => console.error('[audit]', err.message))
-    const { cloudUserId, ...safe } = result
+    const { cloudUserId, cloudOpenId, ...safe } = result
     res.json({ ok: true, ...safe })
   } catch (err) {
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } })
@@ -290,6 +377,7 @@ app.post('/api/approval/decision', async (req, res) => {
       store,
       writer
     })
+    if (v.ok) clearXmobileCache(v.payload.assignId)
     res.json({ ok: true, decisionId: record.decisionId, status: record.status })
   } catch (err) {
     if (err instanceof ApprovalError) {
@@ -318,9 +406,12 @@ app.post('/api/internal/issue-token', requireInternalKey, async (req, res) => {
 
 app.post('/api/internal/push-messages', requireInternalKey, async (req, res) => {
   try {
+    const yzjCfg = yunzhijiaConfig(process.env)
+    const contactClient = yzjCfg.contactToken ? new YunzhijiaClient(yzjCfg) : null
     const result = await pushMessages({
       store,
-      dbQuery: query,
+      userMapFile: cfg.userMapFile,
+      contactClient,
       tokenSecret: cfg.tokenSecret,
       publicBaseUrl: cfg.publicBaseUrl || `${req.protocol}://${req.get('host')}`,
       ttlSeconds: cfg.messageTokenTtlSeconds,
@@ -396,8 +487,23 @@ app.use(async (req, res, next) => {
     // 云之家消息即时到达，而快照按 SYNC_INTERVAL_MS 周期同步：入口未命中时按 pkId 实时回源一次，
     // 避免刚发起的单据在同步间隔内被误判“已处理”，同时兜底待办数超过 SYNC_LIMIT 的老单。
     if (!result.ok && result.reason === 'ASSIGN_NOT_FOUND' && result.pkId) {
-      const fresh = await fetchPendingByAssignId({ dbQuery: query, assignId: result.pkId })
+      let targetAssignId = result.pkId
+      let fresh = await fetchPendingByAssignId({ webApi, assignId: targetAssignId })
         .catch(err => { console.error('[entry] 回源待办失败', err.message); return null })
+      if (!fresh) {
+        // pkId 可能是流程实例 ID（FPROCINSTID）：WF_MyProcInst → 单据编号 → 待办/已办任务
+        const resolved = await resolveAssignByProcInstId({ webApi, procInstId: result.pkId })
+          .catch(err => { console.error('[entry] 按流程实例回源失败', err.message); return { assignId: '', ambiguous: false } })
+        if (resolved.ambiguous) {
+          return res.status(409).type('text/html; charset=utf-8')
+            .send('<!doctype html><meta charset="utf-8"><title>审批链接无效</title><p style="font:16px sans-serif;padding:24px">该流程存在多个在审任务，请从云之家待办消息重新进入。</p>')
+        }
+        if (resolved.assignId && resolved.assignId !== targetAssignId) {
+          targetAssignId = resolved.assignId
+          fresh = await fetchPendingByAssignId({ webApi, assignId: targetAssignId })
+            .catch(err => { console.error('[entry] 回源待办失败', err.message); return null })
+        }
+      }
       if (fresh) {
         await store.mergeSnapshotItem(fresh).catch(err => console.error('[entry] 合并快照失败', err.message))
         result = resolveEntry({ ...entryArgs, items: { ...snapshot.items, [fresh.assignId]: fresh } })
@@ -411,7 +517,7 @@ app.use(async (req, res, next) => {
         }
       } else {
         // 任务已处理（或签他人已审/会签已完成）：允许第二人继续进入只读“已审核”页面
-        const handled = await fetchAssignByAssignId({ dbQuery: query, assignId: result.pkId })
+        const handled = await fetchAssignByAssignId({ webApi, assignId: targetAssignId })
           .catch(err => { console.error('[entry] 回源已处理待办失败', err.message); return null })
         if (handled) {
           result = resolveEntry({ ...entryArgs, items: { ...snapshot.items, [handled.assignId]: handled } })
@@ -480,7 +586,6 @@ if (cfg.syncIntervalMs > 0) {
 
 export async function stop() {
   await new Promise(resolve => server.close(resolve))
-  await closePool()
 }
 
 async function shutdown() {

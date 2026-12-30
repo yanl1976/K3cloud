@@ -1,12 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import {
   buildIdentityIndex,
+  buildIdentityIndexFromData,
   collectIdentityCandidates,
   resolveIdentity,
   createIdentityResolver,
-  IDENTITY_MAP_SQL,
-  IDENTITY_FALLBACK_SQL
+  createFileIdentityStore,
+  loadIdentityMapFile
 } from '../src/identity.js'
 
 const index = buildIdentityIndex({
@@ -35,18 +39,23 @@ test('云之家身份映射索引兼容 FOPENID 与 FEID，过滤无效值', () 
   assert.equal(index.get('64eecd3fe4b07bd2ddbf4a3e').userId, '100644')
   assert.equal(index.get('25450299').userId, '100800')
   assert.equal(index.has('push_all_users'), false)
-  assert.match(IDENTITY_MAP_SQL, /T_BAS_YUNZHIJIALOGRECEIVER/)
-  assert.match(IDENTITY_FALLBACK_SQL, /T_SEC_THIRDUSERMAP/)
+  const fromData = buildIdentityIndexFromData({
+    '64eea3d9e4b0dd4c71559e7c': { userId: '100077', name: '严浪' },
+    'push_all_users': { userId: '0' }
+  })
+  assert.equal(fromData.get('64eea3d9e4b0dd4c71559e7c').name, '严浪')
+  assert.equal(fromData.has('push_all_users'), false)
 })
 
-test('collectIdentityCandidates 递归提取标识与姓名候选', () => {
-  const { ids, names } = collectIdentityCandidates({
+test('collectIdentityCandidates 递归提取标识、openid 与姓名候选', () => {
+  const { ids, names, openIds } = collectIdentityCandidates({
     code: 200,
     errMsg: '',
     data: { openid: '64eea3d9e4b0dd4c71559e7c', name: '严浪', dept: [{ id: 'D1' }] }
   })
   assert.ok(ids.includes('64eea3d9e4b0dd4c71559e7c'))
   assert.ok(names.includes('严浪'))
+  assert.deepEqual(openIds, ['64eea3d9e4b0dd4c71559e7c'])
 })
 
 test('resolveIdentity 按云之家 openid 自动匹配待办接收人', () => {
@@ -60,6 +69,7 @@ test('resolveIdentity 按云之家 openid 自动匹配待办接收人', () => {
   assert.equal(result.name, '马家梅')
   assert.equal(result.eligible, true)
   assert.equal(result.source, 'cloudId')
+  assert.equal(result.cloudOpenId, '64eecd3fe4b07bd2ddbf4a3e')
 })
 
 test('resolveIdentity 匹配到的不是该待办接收人时不自动绑定', () => {
@@ -163,24 +173,46 @@ test('resolveIdentity 对演示单同样可按真实云之家身份自动匹配�
   assert.equal(empty.matched, false)
 })
 
-test('createIdentityResolver 短时缓存映射并在 TTL 后刷新', async () => {
-  let queries = 0
+test('createIdentityResolver 短时缓存本地映射并在 TTL 后刷新', async () => {
+  let loads = 0
   let clock = 1000
-  const dbQuery = async () => {
-    queries++
-    return queries === 1
-      ? [{ FUSERID: 100077, FOPENID: '64eea3d9e4b0dd4c71559e7c' }]
-      : [{ FUSERID: 100644, FOPENID: '64eecd3fe4b07bd2ddbf4a3e' }]
+  const loadIndex = async () => {
+    loads++
+    return loads === 1
+      ? buildIdentityIndexFromData({ '64eea3d9e4b0dd4c71559e7c': { userId: '100077', name: '严浪' } })
+      : buildIdentityIndexFromData({ '64eecd3fe4b07bd2ddbf4a3e': { userId: '100644', name: '马家梅' } })
   }
-  const resolver = createIdentityResolver({ dbQuery, ttlMs: 100, now: () => clock })
+  const resolver = createIdentityResolver({ loadIndex, ttlMs: 100, now: () => clock })
   const person = { code: 200, data: { openid: '64eea3d9e4b0dd4c71559e7c' } }
   const first = await resolver.resolveIdentityForItem(multiItem, person)
   assert.equal(first.receiverId, '100077')
-  const before = queries
+  const before = loads
   await resolver.resolveIdentityForItem(multiItem, person)
-  assert.equal(queries, before)
+  assert.equal(loads, before)
   clock += 200
   const refreshed = await resolver.resolveIdentityForItem(multiItem, person)
   assert.equal(refreshed.matched, false)
-  assert.ok(queries > before)
+  assert.ok(loads > before)
+})
+
+test('createIdentityResolver 姓名匹配成功时学习 openid→FUSERID 并写本地文件', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'k3-identity-'))
+  try {
+    const file = path.join(dir, 'identity-map.json')
+    const store = createFileIdentityStore(file)
+    const resolver = createIdentityResolver({ loadIndex: store.loadIndex, learn: store.learn })
+    const person = { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e', name: '马家梅' } }
+    const first = await resolver.resolveIdentityForItem(multiItem, person)
+    assert.equal(first.matched, true)
+    assert.equal(first.source, 'name')
+    assert.equal(first.receiverId, '100644')
+    // 学习落盘后，同一 openid 再次识别直接走 cloudId
+    const loaded = await loadIdentityMapFile(file)
+    assert.equal(loaded.get('64eecd3fe4b07bd2ddbf4a3e').userId, '100644')
+    const second = await resolver.resolveIdentityForItem(multiItem, { code: 200, data: { openid: '64eecd3fe4b07bd2ddbf4a3e' } })
+    assert.equal(second.source, 'cloudId')
+    assert.equal(second.receiverId, '100644')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 })

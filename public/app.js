@@ -139,6 +139,32 @@
     table.append(thead, tbody)
   }
 
+  const attachments = Array.isArray(approval.attachments) ? approval.attachments : []
+  if (attachments.length) {
+    $('attachments-card').hidden = false
+    const ul = $('attachments')
+    for (const att of attachments) {
+      const id = String(att.attId || '')
+      if (!id) continue
+      const li = document.createElement('li')
+      const link = document.createElement('a')
+      link.href = `${apiBase}/api/approval/${encodeURIComponent(token)}/attachment/${encodeURIComponent(id)}`
+      link.target = '_blank'
+      link.rel = 'noopener'
+      link.textContent = att.name || id
+      li.append(link)
+      if (att.kind === 'image') {
+        const img = document.createElement('img')
+        img.src = link.href
+        img.alt = att.name || id
+        img.className = 'attachment-thumb'
+        img.loading = 'lazy'
+        li.append(img)
+      }
+      ul.append(li)
+    }
+  }
+
   if (approval.trace && approval.trace.length) {
     $('trace-card').hidden = false
     const ul = $('trace')
@@ -332,6 +358,7 @@
     actions.append(done)
     return
   }
+  if (!visibleButtons.length && approval.actionNotice) showMessage(approval.actionNotice, false)
   for (const btn of visibleButtons) {
     const el = document.createElement('button')
     el.type = 'button'

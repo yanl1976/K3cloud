@@ -1,11 +1,12 @@
 import path from 'node:path'
 import { loadConfig, ROOT_DIR } from './config.js'
-import { query, closePool } from './db.js'
 import { LocalStore } from './store.js'
 import { syncPending } from './mapper.js'
 import { issueToken } from './token.js'
 import { pushMessages, DEFAULT_MESSAGE_TOKEN_TTL_SECONDS } from './yunzhijia/messenger.js'
 import { resolveEntry } from './entry.js'
+import { createK3WebApi } from './k3webapi.js'
+import { YunzhijiaClient, yunzhijiaConfig } from './yunzhijia/client.js'
 
 const command = process.argv[2]
 const args = process.argv.slice(3)
@@ -14,7 +15,8 @@ try {
   if (command === 'sync') {
     const cfg = loadConfig()
     const store = new LocalStore(cfg.dataDir)
-    const result = await syncPending({ dbQuery: query, store, limit: cfg.syncLimit })
+    const webApi = createK3WebApi(cfg)
+    const result = await syncPending({ webApi, store, limit: cfg.syncLimit, pageSize: cfg.k3WebApiPageSize })
     console.log(JSON.stringify({ ok: true, ...result }))
   } else if (command === 'test-link') {
     // 不连接星空，仅从本地快照签发云之家内嵌样式测试链接
@@ -45,7 +47,7 @@ try {
     }, null, 2))
     await store.appendAudit({ event: 'test_link_issued', assignId, receiverId: item.receiverIds?.[0] || '' })
   } else if (command === 'push-messages') {
-    // 默认 dry_run：只读查询 T_SEC_THIRDUSERMAP，生成云之家待办消息 JSON（含一次性令牌链接）
+    // 默认 dry_run：读取本地人员映射 data/identity-map.json，生成云之家待办消息 JSON（含一次性令牌链接）
     const flags = args.filter(a => a.startsWith('--'))
     const positional = args.filter(a => !a.startsWith('--'))
     const assignId = positional[0] || ''
@@ -55,9 +57,16 @@ try {
     const store = new LocalStore(path.resolve(ROOT_DIR, process.env.DATA_DIR || './data'))
     const origin = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '') ||
       (mode === 'dry_run' ? `http://${process.env.HOST || '127.0.0.1'}:${process.env.PORT || 3100}` : '')
+    const dataDir = path.resolve(ROOT_DIR, process.env.DATA_DIR || './data')
+    const identityMapFile = process.env.IDENTITY_MAP_FILE
+      ? path.resolve(ROOT_DIR, process.env.IDENTITY_MAP_FILE)
+      : path.join(dataDir, 'identity-map.json')
+    const yzjCfg = yunzhijiaConfig(process.env)
+    const contactClient = yzjCfg.contactToken ? new YunzhijiaClient(yzjCfg) : null
     const result = await pushMessages({
       store,
-      dbQuery: query,
+      userMapFile: identityMapFile,
+      contactClient,
       tokenSecret: process.env.TOKEN_SECRET || '',
       publicBaseUrl: origin,
       ttlSeconds: Number(process.env.MESSAGE_TOKEN_TTL_SECONDS || DEFAULT_MESSAGE_TOKEN_TTL_SECONDS),
@@ -116,7 +125,8 @@ try {
     console.error('用法：npm run sync | npm run test-link [assignId] | npm run push-messages [assignId] | npm run entry-test [assignId]')
     process.exitCode = 1
   }
-} finally {
-  await closePool()
+} catch (err) {
+  console.error(err?.message || err)
+  process.exitCode = 1
 }
 process.exit(process.exitCode || 0)

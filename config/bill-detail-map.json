@@ -1,32 +1,29 @@
 {
-  "version": 1,
-  "note": "按 T_WF_PIBIMAP.FOBJECTTYPEID 配置单据头摘要与明细 SQL；@keyValue 为 FKEYVALUE，参数化只读查询。新增单据类型只需在此追加。",
+  "version": 2,
+  "note": "标准 WebAPI 逐单据类型明细覆盖（SQL 已停用）。默认单据头/明细由 xmobile 只读 LoadData 提供；此处仅用于补充或覆盖特定单据类型。key 为 FObjectTypeId；filter 支持 {keyValue}（数字或字符串字面量）与 {billNo}（字符串字面量）；summary 映射表头字段；columns 映射明细列（同一次查询返回多行时每行一条明细，或配置 entries.formId/fieldKeys/filter 单独查询明细）。新增类型前需用只读 ExecuteBillQuery 实测字段有效。",
   "types": {
     "PUR_Requisition": {
       "label": "采购申请单",
-      "headerSql": "SELECT bt.FNAME AS billTypeName, CONVERT(varchar(10), h.FAPPLICATIONDATE, 23) AS applyDate, ISNULL(org.FNAME, '') AS applyOrg, ISNULL(dept.FNAME, '') AS applyDept, ISNULL(u.FNAME, '') AS applicant, ISNULL(h.FNOTE, '') AS note FROM T_PUR_Requisition h LEFT JOIN T_BAS_BILLTYPE_L bt ON bt.FBILLTYPEID = h.FBILLTYPEID AND bt.FLOCALEID = 2052 LEFT JOIN T_ORG_ORGANIZATIONS_L org ON org.FORGID = h.FAPPLICATIONORGID AND org.FLOCALEID = 2052 LEFT JOIN T_BD_DEPARTMENT_L dept ON dept.FDEPTID = h.FAPPLICATIONDEPTID AND dept.FLOCALEID = 2052 LEFT JOIN T_SEC_USER u ON u.FUSERID = h.FAPPLICANTID WHERE h.FID = @keyValue",
-      "summary": [
-        { "key": "billTypeName", "label": "单据类型" },
-        { "key": "applyDate", "label": "申请日期" },
-        { "key": "applyOrg", "label": "申请组织" },
-        { "key": "applyDept", "label": "申请部门" },
-        { "key": "applicant", "label": "申请人" },
-        { "key": "note", "label": "备注" }
+      "formId": "PUR_Requisition",
+      "fieldKeys": [
+        "FID",
+        "FBillNo",
+        "FDocumentStatus",
+        "FApplicationDate",
+        "FApplicationOrgId.FName",
+        "FApplicationDeptId.FName",
+        "FApplicantId.FName"
       ],
-      "entriesSql": "SELECT ISNULL(m.FNUMBER, '') AS materialNo, ISNULL(ml.FNAME, '') AS materialName, ISNULL(ml.FSPECIFICATION, '') AS spec, e.FREQQTY AS qty, ISNULL(ul.FNAME, '') AS unit, CONVERT(varchar(10), e.FARRIVALDATE, 23) AS arrivalDate, e.FTAXPRICE AS price, e.FAMOUNT AS amount, ISNULL(x.FNUMBER, '') AS projectNo, ISNULL(xl.FNAME, '') AS projectName, ISNULL(e.FENTRYNOTE, '') AS note FROM T_PUR_REQENTRY e LEFT JOIN T_BD_MATERIAL m ON m.FMATERIALID = e.FMATERIALID LEFT JOIN T_BD_MATERIAL_L ml ON ml.FMATERIALID = e.FMATERIALID AND ml.FLOCALEID = 2052 LEFT JOIN T_BD_UNIT_L ul ON ul.FUNITID = e.FUNITID AND ul.FLOCALEID = 2052 LEFT JOIN PJQF_T_XMDA x ON x.FID = e.F_PJQF_XMDA LEFT JOIN PJQF_T_XMDA_L xl ON xl.FID = e.F_PJQF_XMDA AND xl.FLOCALEID = 2052 WHERE e.FID = @keyValue ORDER BY e.FSEQ",
-      "columns": [
-        { "key": "materialNo", "label": "物料编码" },
-        { "key": "materialName", "label": "物料名称" },
-        { "key": "spec", "label": "规格型号" },
-        { "key": "qty", "label": "申请数量" },
-        { "key": "unit", "label": "单位" },
-        { "key": "arrivalDate", "label": "到货日期" },
-        { "key": "price", "label": "预估单价" },
-        { "key": "amount", "label": "预估金额" },
-        { "key": "projectNo", "label": "项目号" },
-        { "key": "projectName", "label": "项目名称" },
-        { "key": "note", "label": "备注" }
-      ]
+      "filter": "FID={keyValue}",
+      "summary": [
+        { "key": "FBillNo", "label": "单据编号" },
+        { "key": "FDocumentStatus", "label": "单据状态" },
+        { "key": "FApplicationDate", "label": "申请日期" },
+        { "key": "FApplicationOrgId.FName", "label": "申请组织" },
+        { "key": "FApplicationDeptId.FName", "label": "申请部门" },
+        { "key": "FApplicantId.FName", "label": "申请人" }
+      ],
+      "columns": []
     }
   }
 }

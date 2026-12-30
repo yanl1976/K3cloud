@@ -79,6 +79,7 @@ export function loadConfig() {
   }
   const extraProxyPaths = (process.env.K3_VALIDATION_PROXY_PATHS || '')
     .split(',').map(s => s.trim()).filter(Boolean)
+  const dataDir = path.resolve(ROOT_DIR, process.env.DATA_DIR || './data')
 
   return {
     host: process.env.HOST || '127.0.0.1',
@@ -88,7 +89,7 @@ export function loadConfig() {
     tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS || 300),
     messageTokenTtlSeconds: Number(process.env.MESSAGE_TOKEN_TTL_SECONDS || 86400),
     tokenMaxUses: Number(process.env.TOKEN_MAX_USES || 1),
-    dataDir: path.resolve(ROOT_DIR, process.env.DATA_DIR || './data'),
+    dataDir,
     publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
     k3PublicPathPrefix: (process.env.K3_PUBLIC_PATH_PREFIX || '/K3Cloud').replace(/\/+$/, ''),
     k3InternalServerUrl,
@@ -107,6 +108,16 @@ export function loadConfig() {
       ? path.resolve(ROOT_DIR, process.env.XMOBILE_PROTOCOL_FILE)
       : '',
     xmobileHttpTimeoutMs: Number(process.env.XMOBILE_HTTP_TIMEOUT_MS || 15000),
+    xmobileCacheTtlMs: Number(process.env.XMOBILE_CACHE_TTL_MS || 15000),
+    k3WebApiPageSize: Number(process.env.K3_WEBAPI_PAGE_SIZE || 2000),
+    k3WebApiTimeoutMs: Number(process.env.K3_WEBAPI_TIMEOUT_MS || 30000),
+    // 云之家 openid → 星空用户 本地映射（运行时学习 + 可选一次性导出），data/ 默认被 gitignore
+    identityMapFile: process.env.IDENTITY_MAP_FILE
+      ? path.resolve(ROOT_DIR, process.env.IDENTITY_MAP_FILE)
+      : path.join(dataDir, 'identity-map.json'),
+    userMapFile: process.env.YUNZHIJIA_USER_MAP_FILE
+      ? path.resolve(ROOT_DIR, process.env.YUNZHIJIA_USER_MAP_FILE)
+      : path.join(dataDir, 'yunzhijia-user-map.json'),
     syncIntervalMs: Number(process.env.SYNC_INTERVAL_MS || 60000),
     syncLimit: Number(process.env.SYNC_LIMIT || 2000)
   }

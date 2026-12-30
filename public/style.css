@@ -39,3 +39,8 @@ button:disabled { opacity: .5; }
 .identity-state.active { color: #1f4e79; }
 .identity-state.done { color: #1b5e20; }
 .identity-state.waiting, .identity-state.skipped { color: #8f959e; }
+.attachment-list { list-style: none; margin: 0; padding: 0; }
+.attachment-list li { padding: 6px 0; border-bottom: 1px solid #f0f0f0; }
+.attachment-list li:last-child { border-bottom: none; }
+.attachment-list a { color: #1f4e79; text-decoration: underline; word-break: break-all; }
+.attachment-thumb { display: block; max-width: 100%; max-height: 180px; margin-top: 6px; border-radius: 4px; border: 1px solid #eee; }

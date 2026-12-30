@@ -88,7 +88,9 @@ export function buildMessages({
 
 export async function pushMessages({
   store,
-  dbQuery,
+  userMap = null,
+  userMapFile = '',
+  contactClient = null,
   tokenSecret,
   publicBaseUrl,
   ttlSeconds = DEFAULT_MESSAGE_TOKEN_TTL_SECONDS,
@@ -105,10 +107,26 @@ export async function pushMessages({
     throw new Error('live 推送要求 PUBLIC_BASE_URL 为 HTTP/HTTPS 地址')
   }
   const snapshot = await store.readSnapshot()
-  const userMap = await loadUserMap(dbQuery)
+  const items = snapshot.items || {}
+  const list = Object.values(items)
+  const selected = assignId
+    ? list.filter(x => String(x.assignId) === String(assignId))
+    : list.slice(0, Math.max(1, Number(limit) || 10))
+  let map = userMap
+  if (!map) {
+    const receivers = []
+    for (const item of selected) {
+      for (const rid of item.receiverIds || []) {
+        const id = String(rid || '').trim()
+        if (!id) continue
+        receivers.push({ receiverId: id, name: String(item.receiverUsers?.[id] || '') })
+      }
+    }
+    map = await loadUserMap({ file: userMapFile, apiClient: contactClient, receivers })
+  }
   const { messages, unmapped, selectedCount } = buildMessages({
     items: snapshot.items,
-    userMap,
+    userMap: map,
     tokenSecret,
     publicBaseUrl,
     ttlSeconds,

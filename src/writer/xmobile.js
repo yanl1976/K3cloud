@@ -193,12 +193,6 @@ export class XMobileWriter {
     try { return JSON.parse(text) } catch { return null }
   }
 
-  // 星空异常时可能返回 HTML/纯文本错误页而非 JSON（例如以 "Service te..." 开头），
-  // 统一提炼为可读错误，避免向上抛 "Unexpected token 'S'" 这类解析异常。
-  compactErrorText(text) {
-    return compactErrorText(text)
-  }
-
   extractShowErrMsg(text) {
     const arr = this.parseJsonLoose(text)
     const list = Array.isArray(arr) ? arr : (arr && typeof arr === 'object' ? [arr] : [])

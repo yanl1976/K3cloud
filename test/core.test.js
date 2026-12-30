@@ -6,11 +6,55 @@ import os from 'node:os'
 import path from 'node:path'
 import { issueToken, verifyToken } from '../src/token.js'
 import { buildPassportSign, buildMobileSign, buildMobileLoginUrl, buildH5Sign, buildH5LoginUrl } from '../src/writer/passport.js'
-import { parseApprovalActions, toApprovalJson, syncPending, fetchPendingByAssignId, fetchAssignByAssignId, toProcessedApproval, processedResultLabel, isResubmitOnly, parseApprovalMode, ASSIGN_BY_ASSIGN_SQL } from '../src/mapper.js'
+import {
+  parseApprovalActions,
+  toApprovalJson,
+  syncPending,
+  fetchPendingByAssignId,
+  fetchAssignByAssignId,
+  resolveAssignByProcInstId,
+  toProcessedApproval,
+  processedResultLabel,
+  isResubmitOnly,
+  parseApprovalMode,
+  toObjectRows,
+  buildPendingRow,
+  ASSIGN_FORM,
+  ASSIGN_HIS_FORM,
+  ASSIGN_END_HIS_FORM,
+  ASSIGN_FIELDS,
+  ASSIGN_HIS_FIELDS,
+  MY_PROC_FIELDS
+} from '../src/mapper.js'
 import { LocalStore } from '../src/store.js'
 import { BLOCKED_DB_HOSTS, assertAllowedDbHost, assertAllowedUrl } from '../src/config.js'
 
 const SECRET = 'test-secret-with-at-least-32-characters-long'
+
+function rowToArray(fields, obj) {
+  return fields.map(key => obj[key] ?? null)
+}
+
+function createMockWebApi(handler) {
+  const calls = []
+  return {
+    calls,
+    async queryAll(formId, fields, options = {}) {
+      calls.push({ formId, fields, options })
+      const out = typeof handler === 'function' ? handler(formId, fields, options) : (handler[formId] || [])
+      return out
+    }
+  }
+}
+
+const assignObj = {
+  FASSIGNID: 'a1', FReceiverId: 100077, 'FReceiverId.FName': '严浪', FStatus: 0,
+  FObjectTypeId: 'PUR_Requisition', FBillNumber: 'CGSQ202612250018', FKeyValue: '114069',
+  FTitle: '采购申请', FContent: '', FCreateTime: '2026-12-25T17:15:00Z', 'FSenderId.FName': '吕颖',
+  FPreResultName: '', FPreDisposition: '', 'FProcDefId.FDisplayName': '采购申请单审批流程',
+  FActName: '负责人审核', FActivityName: '负责人审核', 'FTmpId.FName': '采购申请单审批流程',
+  FSummary: '服务器维修', FIsLocked: false
+}
 
 test('一次性令牌签发与验签', () => {
   const token = issueToken({ assignId: 'A1', procInstId: 'P1', receiverId: '100077', jti: 'j1', secret: SECRET, ttlSeconds: 60, nowSec: 1000 })
@@ -170,14 +214,35 @@ test('到办行映射：或签全部可操作，并行会签排除已处理项',
   assert.equal(parallel.receiverStates[0].state, 'done')
 })
 
-test('syncPending 写入快照并去重', async () => {
+test('ExecuteBillQuery 数组行转为对象行，按 FASSIGNID 聚合多接收人待办', () => {
+  const fields = ['FASSIGNID', 'FReceiverId', 'FReceiverId.FName', 'FActName']
+  const objs = toObjectRows([
+    ['a1', 100077, '严浪', '财务确认'],
+    ['a1', 101604, '马家梅', '财务确认']
+  ], fields)
+  assert.deepEqual(objs[0], { FASSIGNID: 'a1', FReceiverId: 100077, 'FReceiverId.FName': '严浪', FActName: '财务确认' })
+  const row = buildPendingRow(objs)
+  assert.equal(row.FASSIGNID, 'a1')
+  assert.equal(row.receiverIds, '100077,101604')
+  assert.equal(row.receiverUsers, '100077:严浪|101604:马家梅')
+  assert.equal(row.FACTNAME, '财务确认')
+})
+
+test('syncPending 通过标准 WebAPI 拉取 WF_AssignmentBill 并写入快照', async () => {
   const saved = {}
   const store = { writeSnapshot: async (items) => { saved.items = items } }
-  const base = { FPROCINSTID: 'p1', FOBJECTTYPEID: 'PUR_Requisition', FKEYVALUE: '1', FAPPROVALACTION: '' }
-  const rows = [{ ...base, FASSIGNID: 'a1' }, { ...base, FASSIGNID: 'a1' }, { ...base, FASSIGNID: 'a2' }]
-  const result = await syncPending({ dbQuery: async () => rows, store })
+  const webApi = createMockWebApi(() => [
+    rowToArray(ASSIGN_FIELDS, assignObj),
+    rowToArray(ASSIGN_FIELDS, { ...assignObj, FReceiverId: 101604, 'FReceiverId.FName': '马家梅' }),
+    rowToArray(ASSIGN_FIELDS, { ...assignObj, FASSIGNID: 'a2', FReceiverId: 2001, 'FReceiverId.FName': '张慧霞' })
+  ])
+  const result = await syncPending({ webApi, store })
   assert.deepEqual(result, { total: 3, unique: 2 })
   assert.deepEqual(Object.keys(saved.items).sort(), ['a1', 'a2'])
+  assert.equal(webApi.calls[0].formId, ASSIGN_FORM)
+  assert.equal(webApi.calls[0].options.filter, 'FStatus=0')
+  assert.deepEqual(saved.items.a1.receiverIds, ['100077', '101604'])
+  assert.equal(saved.items.a1.receiverUsers['101604'], '马家梅')
 })
 
 test('syncPending 保留快照中的演示待办（demo=true）', async () => {
@@ -187,8 +252,8 @@ test('syncPending 保留快照中的演示待办（demo=true）', async () => {
     readSnapshot: async () => ({ items: { demo_orsign_001: demoItem, old_real: { assignId: 'old_real' } } }),
     writeSnapshot: async (items) => { saved.items = items }
   }
-  const row = { FASSIGNID: 'a1', FPROCINSTID: 'p1', FOBJECTTYPEID: 'PUR_Requisition', FKEYVALUE: '1', FAPPROVALACTION: '' }
-  const result = await syncPending({ dbQuery: async () => [row], store })
+  const webApi = createMockWebApi(() => [rowToArray(ASSIGN_FIELDS, assignObj)])
+  const result = await syncPending({ webApi, store })
   assert.equal(result.total, 1)
   assert.equal(result.unique, 2)
   assert.deepEqual(Object.keys(saved.items).sort(), ['a1', 'demo_orsign_001'])
@@ -196,28 +261,22 @@ test('syncPending 保留快照中的演示待办（demo=true）', async () => {
 })
 
 test('入口回源按 FASSIGNID 精确查询单个在审待办', async () => {
-  let seen = null
-  const row = { FASSIGNID: 'a9', FPROCINSTID: 'p9', FOBJECTTYPEID: 'PUR_Requisition', FKEYVALUE: '1', FAPPROVALACTION: '' }
-  const item = await fetchPendingByAssignId({
-    dbQuery: async (sqlText, params) => { seen = { sqlText, params }; return [row] },
-    assignId: 'a9'
-  })
-  assert.equal(item.assignId, 'a9')
-  assert.equal(seen.params.assignId, 'a9')
-  assert.match(seen.sqlText, /SELECT TOP \(1\)/)
-  assert.match(seen.sqlText, /AND a\.FASSIGNID = @assignId/)
-  assert.equal(await fetchPendingByAssignId({ dbQuery: async () => [], assignId: 'nope' }), null)
-  assert.equal(await fetchPendingByAssignId({ dbQuery: async () => [row], assignId: '' }), null)
+  const webApi = createMockWebApi(() => [rowToArray(ASSIGN_FIELDS, assignObj)])
+  const item = await fetchPendingByAssignId({ webApi, assignId: 'a1' })
+  assert.equal(item.assignId, 'a1')
+  assert.equal(item.billNo, 'CGSQ202612250018')
+  assert.equal(webApi.calls[0].formId, ASSIGN_FORM)
+  assert.match(webApi.calls[0].options.filter, /FASSIGNID='a1'/)
+  assert.match(webApi.calls[0].options.filter, /FStatus=0/)
+  assert.equal(await fetchPendingByAssignId({ webApi: createMockWebApi(() => []), assignId: 'nope' }), null)
+  assert.equal(await fetchPendingByAssignId({ webApi, assignId: '' }), null)
 })
 
 test('已处理待办按 FASSIGNID 回源并转换为只读已审核页数据', async () => {
-  assert.doesNotMatch(ASSIGN_BY_ASSIGN_SQL, /a\.FSTATUS = '0'/)
-  assert.doesNotMatch(ASSIGN_BY_ASSIGN_SQL, /@limit/)
-  assert.match(ASSIGN_BY_ASSIGN_SQL, /a\.FSTATUS AS assignStatus/)
-  assert.match(ASSIGN_BY_ASSIGN_SQL, /aa\.FRESULT AS approvalResult/)
-  assert.match(ASSIGN_BY_ASSIGN_SQL, /WHERE a\.FASSIGNID = @assignId/)
   assert.equal(processedResultLabel('Consent'), '已审核')
+  assert.equal(processedResultLabel('审核通过'), '已审核')
   assert.equal(processedResultLabel('Reject'), '已驳回')
+  assert.equal(processedResultLabel('驳回重审'), '已驳回')
   assert.equal(processedResultLabel('Cancel'), '已终止')
   assert.equal(processedResultLabel(''), '已处理')
 
@@ -238,14 +297,52 @@ test('已处理待办按 FASSIGNID 回源并转换为只读已审核页数据', 
   // 任务仍在运行中且查不到完成结果时不冒充已处理
   assert.equal(toProcessedApproval({ ...row, assignStatus: '0', procStatus: '2', approvalResult: '', approvalItems: '' }), null)
 
-  let seen = null
-  const fetched = await fetchAssignByAssignId({
-    dbQuery: async (sqlText, params) => { seen = { sqlText, params }; return [row] },
-    assignId: 'o-done'
-  })
+  const hisObj = {
+    FASSIGNID: 'o-done', FReceiverId: 101604, 'FReceiverId.FName': '马家梅', FStatus: 1,
+    FBillNo: 'FKSQ005115', FObjectTypeId: 'CN_PAYAPPLY', FCompletedTime: '2026-12-30T02:00:00Z',
+    FCreateTime: '2026-12-29T02:00:00Z', FPreResultName: '审核通过', FPreDisposition: '同意',
+    FTitle: '付款申请', FContent: '', 'FSenderId.FName': '张颖', FIsLocked: false, FProcDefId: 'd1'
+  }
+  const webApi = createMockWebApi((formId) => formId === ASSIGN_HIS_FORM ? [rowToArray(ASSIGN_HIS_FIELDS, hisObj)] : [])
+  const fetched = await fetchAssignByAssignId({ webApi, assignId: 'o-done' })
   assert.equal(fetched.processedLabel, '已审核')
-  assert.equal(seen.params.assignId, 'o-done')
-  assert.equal(await fetchAssignByAssignId({ dbQuery: async () => [], assignId: 'x' }), null)
+  assert.equal(fetched.processedBy, '马家梅')
+  assert.equal(fetched.billNo, 'FKSQ005115')
+  assert.equal(webApi.calls[0].formId, ASSIGN_HIS_FORM)
+  assert.match(webApi.calls[0].options.filter, /FASSIGNID='o-done'/)
+  assert.equal(await fetchAssignByAssignId({ webApi: createMockWebApi(() => []), assignId: 'x' }), null)
+})
+
+test('已办未命中时回源归档 WF_AssignmentBillEndHis', async () => {
+  const endObj = {
+    FASSIGNID: 'old-1', FReceiverId: 100077, 'FReceiverId.FName': '严浪', FStatus: 1,
+    FBillNo: 'YSD202401010001', FObjectTypeId: 'AR_receivable', FCompletedTime: '2024-01-02T03:04:05Z',
+    FCreateTime: '2024-01-01T03:04:05Z', FPreResultName: '驳回重审', FPreDisposition: '退回',
+    FTitle: '应收单', FContent: '', 'FSenderId.FName': '张颖', FIsLocked: false, FProcDefId: 'd2'
+  }
+  const webApi = createMockWebApi((formId) => formId === ASSIGN_END_HIS_FORM ? [rowToArray(ASSIGN_HIS_FIELDS, endObj)] : [])
+  const fetched = await fetchAssignByAssignId({ webApi, assignId: 'old-1' })
+  assert.equal(fetched.processedLabel, '已驳回')
+  assert.equal(fetched.billNo, 'YSD202401010001')
+  assert.deepEqual(webApi.calls.map(c => c.formId), [ASSIGN_HIS_FORM, ASSIGN_END_HIS_FORM])
+})
+
+test('入口 pkId=FPROCINSTID 时经 WF_MyProcInst 定位到任务', async () => {
+  const procObj = {
+    FPROCINSTID: 'p-1', FNUMBER: 'YSD202610103970_20261010154244', FBILLNUMBER: 'YSD202610103970',
+    FOBJECTTYPEID: 'AR_receivable', FSTATUS: '2', FORIGINATORID: 101590, 'FOriginatorId.FName': '张颖',
+    'FProcDefId.FDisplayName': '标准应收单（集团）', FSUMMARY: '', FTITLE: ''
+  }
+  const webApi = createMockWebApi((formId, fields, options) => {
+    if (formId === 'WF_MyProcInst') return [rowToArray(MY_PROC_FIELDS, procObj)]
+    if (formId === ASSIGN_FORM) return [rowToArray(ASSIGN_FIELDS, { ...assignObj, FASSIGNID: 'a9', FObjectTypeId: 'AR_receivable', FBillNumber: 'YSD202610103970' })]
+    return []
+  })
+  const resolved = await resolveAssignByProcInstId({ webApi, procInstId: 'p-1' })
+  assert.deepEqual(resolved, { assignId: 'a9', ambiguous: false })
+  assert.match(webApi.calls[1].options.filter, /FObjectTypeId='AR_receivable'/)
+  assert.match(webApi.calls[1].options.filter, /FBillNumber='YSD202610103970'/)
+  assert.equal(await resolveAssignByProcInstId({ webApi: createMockWebApi(() => []), procInstId: 'none' }).then(r => r.assignId), '')
 })
 
 test('LocalStore mergeSnapshotItem 合并入口回源的新待办且不重复写', async () => {
